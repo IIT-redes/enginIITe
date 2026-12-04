@@ -6,6 +6,7 @@ keep the code working with the version 11 and 12 of `gurobipy` by building the n
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import gurobipy as gp
 from gurobipy import GRB
@@ -16,7 +17,14 @@ SRC = Path(__file__).resolve().parents[2] / 'src' / 'enginiite'
 
 
 def tiny_model(feasible=True):
-    model = gp.Model()
+    try:
+        model = gp.Model()
+    except gp.GurobiError as error:
+        # The licence of a pip-installed gurobipy expires on a fixed date. Without a valid one nothing can be solved, so
+        # the test is skipped. Any other solver error is still raised.
+        if 'licen' not in str(error).lower():
+            raise
+        raise unittest.SkipTest('no valid Gurobi licence (%s)' % error) from None
     model.Params.OutputFlag = 0
     x = model.addVar(lb=0, ub=10, name='x')
     model.addConstr(x >= 2, name='lower')
@@ -58,6 +66,20 @@ class DiagnosticTests(unittest.TestCase):
         with self.assertRaises(Warning) as caught:
             run_flex_market._diagnostic(model)
         self.assertIn('infeasible', str(caught.exception))
+
+
+class TinyModelLicenceTests(unittest.TestCase):
+    """The licence that comes with a pip-installed gurobipy expires on a fixed date, and the CI failed on it."""
+
+    def test_an_expired_licence_skips_the_test_instead_of_failing_it(self):
+        with mock.patch.object(gp, 'Model', side_effect=gp.GurobiError(10009, 'License expired 2026-11-23')):
+            with self.assertRaises(unittest.SkipTest):
+                tiny_model()
+
+    def test_an_error_that_is_not_about_the_licence_is_not_hidden(self):
+        with mock.patch.object(gp, 'Model', side_effect=gp.GurobiError(10003, 'Unable to read the model')):
+            with self.assertRaises(gp.GurobiError):
+                tiny_model()
 
 
 class NoRemovedApiTests(unittest.TestCase):
