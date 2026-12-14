@@ -1,5 +1,6 @@
 # =========================================================================================================
-# enginIITe configuration file - CIGRE2: CIGRE MV benchmark network with one congested transformer, one day
+# enginIITe configuration file - CIGRE MV benchmark network (CIGRE2), one day with Trafo 0-1 congested
+#   in four hours; bid depth F01 not sufficient, F02 and F03 sufficient
 # =========================================================================================================
 # What this file is: every setting of one enginIITe run, which clears a local flexibility market
 #   on one network for a window of time steps and reports the results in data_out.
@@ -30,11 +31,20 @@
 #   Elements: 18 loads (10 residential, 8 commercial), 13 static generators (8 PV, 1 wind turbine,
 #   1 CHP, 3 fuel cells) and 2 batteries (0.6 and 0.2 MVA, idle in the profiles).
 #   Time steps: the 24 rows of the profile workbooks are the consecutive hours of one day (h0 ... h23).
-#   Load profiles are per-unit multipliers: residential and commercial (the CIGRE curves x 0.85) and
-#   substation_bus1 (Load R1 and Load CI1 at bus 1); generator profiles are in MW.
-#   Load scaling: with scen_factor_load 1 only Trafo 0-1 leaves the VL01 operational limits, with 104,
-#   102, 106 and 103 % in hours 8, 12, 19 and 22 (at most 97 % otherwise); Trafo 0-12 at most 63 %,
-#   every line at most 42 %, MV voltages 0.958-1.023 pu: the market clears congestion only.
+#   Load profiles are per-unit multipliers of the nominal load: 'residential' and 'commercial' are the
+#   curves of the CIGRE example at 85 %; 'substation_bus1' is the curve of the two large customers at bus 1
+#   (Load R1 and Load CI1): the sum of 633 real load profiles on one day, normalised to its maximum, a day
+#   with a midday peak (hours 11-12) and an evening peak (hours 18-19). The nominal power of Load R1 and
+#   Load CI1 is 22 % above the CIGRE example (load growth at bus 1: 18.29 MW and 5.91 MW), in the network
+#   and in the FSP files. Generator profiles (MW) and battery profiles are those of the CIGRE example.
+#   Designed operating state (pre-market AC power flow, scen_factor_load 1): Trafo 0-1 is overloaded in
+#   exactly four hours, 11 (102.0 %), 12 (102.1 %), 18 (108.1 %) and 19 (102.9 %), and at most 98.1 %
+#   otherwise. No other element leaves the VL01 operational limits: Trafo 0-12 at most 63 %, every line at
+#   most 42 %, bus voltages 0.959-1.030 pu. Its load duration curve is the only one the run draws
+#   (<case>/visualization/network_technical_analytics/load_duration_curves).
+#   Bid depths: with F01 the flexibility is not sufficient; hour 18 stays at 101.6 % after the main
+#   market and the corrective iteration (hours 11, 12 and 19 are relieved). With F02 and F03 every hour
+#   is relieved (Trafo 0-1 at most 97.2 %; settlement 258.02 and 246.05 EUR).
 #   FSPs: 33, one per element: 18 loads (type A), 13 generators (type B; PV and wind offer only
 #   curtailment, CHP and fuel cells both directions) and 2 batteries (type C). Bid prices for active
 #   power: loads 45, generators 40, batteries 35 EUR/MWh; for reactive power 2.25, 2.00 and 1.75 EUR/MVArh.

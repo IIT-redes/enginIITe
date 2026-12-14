@@ -73,6 +73,7 @@ import pandas as pd
 
 # matplotlib is used for static PDF/PNG/SVG topology figures.
 import matplotlib.pyplot as plt
+from matplotlib.patches import Circle
 
 # pandapower is used to run a power flow before creating the interactive plot.
 import pandapower as pp
@@ -294,6 +295,134 @@ def _external_grid_stubs(net, length=0.8):
         stubs.append((ext_idx, bus, (bus_xy[0] - float(length), bus_xy[1]), bus_xy))
     return stubs
 
+
+
+TRAFO_COLOR = "#334155"
+TRAFO_OVERLOAD_COLOR = "#d62728"
+COUPLER_COLOR = "#334155"
+CONNECTION_COLOR = "#94a3b8"
+
+
+def _is_bus_coupler(net, row):
+    """True for a bus coupler: a circuit breaker (or a switch without type) between two busbars of one voltage."""
+    kind = str(row.get("type", "") or "").strip().upper()
+    if kind not in ("", "CB", "NAN", "NONE"):
+        return False
+    bus_a, bus_b = int(row["bus"]), int(row["element"])
+    if bus_a not in net.bus.index or bus_b not in net.bus.index:
+        return False
+    if not np.isclose(float(net.bus.at[bus_a, "vn_kv"]), float(net.bus.at[bus_b, "vn_kv"])):
+        return False
+    if "type" in net.bus.columns:
+        types = {str(net.bus.at[bus_a, "type"]).lower(), str(net.bus.at[bus_b, "type"]).lower()}
+        if types & {"n", "m"}:
+            return False
+    return True
+
+
+def _bus_bus_switches(net):
+    """(switch index, row, is_coupler, closed) of the bus-bus switches drawn on the topology: every bus coupler,
+    open or closed, and every other closed bus-bus switch (drawn as a plain connection)."""
+    if not hasattr(net, "switch") or net.switch.empty:
+        return []
+    switches = net.switch
+    found = []
+    for idx, row in switches[switches.get("et", "").astype(str).str.lower() == "b"].iterrows():
+        closed = bool(row.get("closed", True))
+        coupler = _is_bus_coupler(net, row)
+        if closed or coupler:
+            found.append((idx, row, coupler, closed))
+    return found
+
+
+def _symbol_radius(net):
+    """Radius of the transformer circles in layout units: 12 % of the median line length of the drawing."""
+    try:
+        geo = net.bus_geodata
+        xy_a = geo.reindex(net.line["from_bus"].astype(int))[["x", "y"]].to_numpy(float)
+        xy_b = geo.reindex(net.line["to_bus"].astype(int))[["x", "y"]].to_numpy(float)
+        dist = np.hypot(*(xy_b - xy_a).T)
+        dist = dist[np.isfinite(dist) & (dist > 0)]
+        return 0.12 * float(np.median(dist)) if dist.size else 0.12
+    except Exception:
+        return 0.12
+
+
+def _trafo_color(loading):
+    """Transformer symbol color: red above 100 % loading."""
+    return TRAFO_OVERLOAD_COLOR if pd.notna(loading) and float(loading) > 100.0 else TRAFO_COLOR
+
+
+def _trafo_symbol_geometry(bus_xy, radius):
+    """IEC transformer symbol between the given bus positions (two for a two-winding, three for a three-winding
+    transformer): overlapping circles around the centre of the buses, one per winding, and a connection from each
+    circle to its bus. Returns the connections [(bus point, circle edge)], the circle centres and the radius."""
+    points = [np.asarray(p, dtype=float) for p in bus_xy]
+    centre = np.mean(points, axis=0)
+    spans = [float(np.hypot(*(p - centre))) for p in points]
+    r = min([radius] + [0.45 * span for span in spans if span > 0])
+    wires, centres = [], []
+    for point, span in zip(points, spans):
+        unit = (point - centre) / span if span > 0 else np.array([1.0, 0.0])
+        circle = centre + 0.62 * r * unit
+        centres.append(circle)
+        wires.append((point, circle + r * unit))
+    return wires, centres, r
+
+
+def _trafo_symbol_traces(bus_xy, radius, color, hover, width=2.0):
+    """Plotly traces of the transformer symbol (layout units, so it scales with the network when zooming)."""
+    wires, centres, r = _trafo_symbol_geometry(bus_xy, radius)
+    wire_x, wire_y = [], []
+    for start, end in wires:
+        wire_x += [start[0], end[0], None]
+        wire_y += [start[1], end[1], None]
+    angles = np.linspace(0.0, 2.0 * np.pi, 41)
+    circle_x, circle_y = [], []
+    for centre in centres:
+        circle_x += list(centre[0] + r * np.cos(angles)) + [None]
+        circle_y += list(centre[1] + r * np.sin(angles)) + [None]
+    return [
+        go.Scatter(x=wire_x[:-1], y=wire_y[:-1], mode="lines", line=dict(color=color, width=width),
+                   hoverinfo="text", hovertext=hover, name="Transformer", showlegend=False),
+        go.Scatter(x=circle_x[:-1], y=circle_y[:-1], mode="lines", fill="toself", fillcolor="rgba(255,255,255,0.9)",
+                   line=dict(color=color, width=width), hoveron="fills+points", hoverinfo="text", hovertext=hover,
+                   name="Transformer", showlegend=False),
+    ]
+
+
+def _bus_switch_traces(xy1, xy2, coupler, closed, hover):
+    """Plotly traces of a bus-bus switch: a bus coupler is a breaker square on the connection (filled when closed,
+    white when open); any other closed bus-bus switch is a thin connection."""
+    wire = go.Scatter(
+        x=[xy1[0], xy2[0]], y=[xy1[1], xy2[1]], mode="lines",
+        line=dict(color=COUPLER_COLOR if coupler else CONNECTION_COLOR, width=1.6 if coupler else 1.2,
+                  dash="solid" if closed else "dot"),
+        hoverinfo="text", hovertext=hover, name="Bus coupler" if coupler else "Bus-bus switch", showlegend=False)
+    if not coupler:
+        return [wire]
+    symbol = go.Scatter(
+        x=[(xy1[0] + xy2[0]) / 2], y=[(xy1[1] + xy2[1]) / 2], mode="markers",
+        marker=dict(symbol="square", size=9, color=COUPLER_COLOR if closed else "white",
+                    line=dict(color="white" if closed else COUPLER_COLOR, width=1.2)),
+        hoverinfo="text", hovertext=hover, name="Bus coupler", showlegend=False)
+    return [wire, symbol]
+
+
+def _symbol_legend_traces(net, overload_note=False):
+    """Legend-only entries for the transformer and bus-coupler symbols present in the network."""
+    entries = []
+    if any(hasattr(net, t) and not getattr(net, t).empty for t in ("trafo", "trafo3w")):
+        entries.append(("Transformer (red: overloaded)" if overload_note else "Transformer", "circle", 12, "white",
+                        TRAFO_COLOR, 2.0))
+    switches = _bus_bus_switches(net)
+    if any(coupler and closed for _, _, coupler, closed in switches):
+        entries.append(("Bus coupler (closed)", "square", 9, COUPLER_COLOR, "white", 1.2))
+    if any(coupler and not closed for _, _, coupler, closed in switches):
+        entries.append(("Bus coupler or tie breaker (open)", "square", 9, "white", COUPLER_COLOR, 1.2))
+    return [go.Scatter(x=[None], y=[None], mode="markers", name=name, hoverinfo="skip", showlegend=True,
+                       marker=dict(symbol=symbol, size=size, color=fill, line=dict(color=edge, width=edge_width)))
+            for name, symbol, size, fill, edge, edge_width in entries]
 
 
 def _short_label(value, max_len=16):
@@ -1113,54 +1242,38 @@ def plot_network_topology_with_fsp(
             edgecolor="white", linewidth=1.1, zorder=12,
         )
 
-    for _, row in _closed_bus_couplers(net):
-        _plot_branch(
-            ax, net, row["bus"], row["element"], "#db2777", 2.6,
-            linestyle=":", alpha=0.9, zorder=3,
-        )
-        if "Closed substation bus coupler" not in used_branch_labels:
-            ax.plot([], [], color="#db2777", linewidth=2.6, linestyle=":",
-                    label="Closed substation bus coupler")
-            used_branch_labels.add("Closed substation bus coupler")
+    for _, row, coupler, closed in _bus_bus_switches(net):
+        xy1, xy2 = _get_bus_xy(net, row["bus"]), _get_bus_xy(net, row["element"])
+        if xy1 is None or xy2 is None:
+            continue
+        ax.plot([xy1[0], xy2[0]], [xy1[1], xy2[1]], color=COUPLER_COLOR if coupler else CONNECTION_COLOR,
+                linewidth=1.6 if coupler else 1.2, linestyle="-" if closed else ":", zorder=3)
+        if coupler:
+            label = "Bus coupler (closed)" if closed else "Bus coupler or tie breaker (open)"
+            ax.plot([(xy1[0] + xy2[0]) / 2], [(xy1[1] + xy2[1]) / 2], marker="s", markersize=6.5, linestyle="none",
+                    markerfacecolor=COUPLER_COLOR if closed else "white",
+                    markeredgecolor="white" if closed else COUPLER_COLOR, zorder=4,
+                    label=label if label not in used_branch_labels else None)
+            used_branch_labels.add(label)
 
-    # ------------------------------------------------------------------
-    # 2. Draw two-winding transformers
-    # ------------------------------------------------------------------
+    radius = _symbol_radius(net)
+    trafo_buses = []
     if hasattr(net, "trafo") and not net.trafo.empty:
-        for _, row in net.trafo.iterrows():
-            _plot_branch(
-                ax=ax,
-                net=net,
-                from_bus=row["hv_bus"],
-                to_bus=row["lv_bus"],
-                color="#34495e",
-                linewidth=2.3,
-                linestyle="--",
-                alpha=0.75,
-                zorder=2,
-            )
-        ax.plot([], [], color="#34495e", linewidth=2.3, linestyle="--",
-                label="Transformer between voltage levels")
-
-    # ------------------------------------------------------------------
-    # 3. Draw three-winding transformers
-    # ------------------------------------------------------------------
+        trafo_buses += [[row["hv_bus"], row["lv_bus"]] for _, row in net.trafo.iterrows()]
     if hasattr(net, "trafo3w") and not net.trafo3w.empty:
-        for _, row in net.trafo3w.iterrows():
-            # A 3-winding transformer is represented by branches between HV, MV, LV buses.
-            for bus_a, bus_b in [("hv_bus", "mv_bus"), ("hv_bus", "lv_bus"), ("mv_bus", "lv_bus")]:
-                if bus_a in row.index and bus_b in row.index:
-                    _plot_branch(
-                        ax=ax,
-                        net=net,
-                        from_bus=row[bus_a],
-                        to_bus=row[bus_b],
-                        color="#34495e",
-                        linewidth=2.0,
-                        linestyle="--",
-                        alpha=0.70,
-                        zorder=2,
-                    )
+        trafo_buses += [[row["hv_bus"], row["mv_bus"], row["lv_bus"]] for _, row in net.trafo3w.iterrows()]
+    for buses in trafo_buses:
+        points = [_get_bus_xy(net, bus) for bus in buses]
+        if any(point is None for point in points):
+            continue
+        wires, centres, r = _trafo_symbol_geometry(points, radius)
+        for start, end in wires:
+            ax.plot([start[0], end[0]], [start[1], end[1]], color=TRAFO_COLOR, linewidth=1.6, zorder=2)
+        for centre in centres:
+            ax.add_patch(Circle(centre, r, facecolor="none", edgecolor=TRAFO_COLOR, linewidth=1.4, zorder=3))
+    if trafo_buses:
+        ax.plot([], [], marker="o", markersize=8, markerfacecolor="white", markeredgecolor=TRAFO_COLOR,
+                linestyle="none", label="Transformer")
 
     # ------------------------------------------------------------------
     # 4. Draw buses by voltage level
@@ -1538,24 +1651,18 @@ def plot_network_topology_with_fsp_html(
         ))
         used_branch_labels.add(label)
 
-    for switch_idx, row in _closed_bus_couplers(net):
+    for switch_idx, row, coupler, closed in _bus_bus_switches(net):
         xy1 = _get_bus_xy(net, row["bus"])
         xy2 = _get_bus_xy(net, row["element"])
         if xy1 is None or xy2 is None:
             continue
-        label = "Closed substation bus coupler"
-        fig.add_trace(go.Scatter(
-            x=[xy1[0], xy2[0]], y=[xy1[1], xy2[1]], mode="lines",
-            line=dict(color="#db2777", width=3, dash="dot"),
-            hovertemplate=(
-                f"<b>Closed bus coupler {switch_idx}</b><br>"
-                f"Bus {row['bus']} to bus {row['element']}<extra></extra>"
-            ),
-            name=label, legendgroup=label,
-            showlegend=label not in used_branch_labels,
-        ))
-        used_branch_labels.add(label)
+        kind = "Bus coupler" if coupler else "Bus-bus switch"
+        hover = (f"<b>{kind} {switch_idx}</b> ({'closed' if closed else 'open'})<br>"
+                 f"Bus {row['bus']} to bus {row['element']}")
+        for trace in _bus_switch_traces(xy1, xy2, coupler, closed, hover):
+            fig.add_trace(trace)
 
+    radius = _symbol_radius(net)
     if hasattr(net, "trafo") and not net.trafo.empty:
         for trafo_idx, row in net.trafo.iterrows():
             if not bool(row.get("in_service", True)):
@@ -1564,47 +1671,23 @@ def plot_network_topology_with_fsp_html(
             xy2 = _get_bus_xy(net, row["lv_bus"])
             if xy1 is None or xy2 is None:
                 continue
-            label = "Transformer between voltage levels"
-            fig.add_trace(go.Scatter(
-                x=[xy1[0], xy2[0]], y=[xy1[1], xy2[1]], mode="lines",
-                line=dict(color="#334155", width=3, dash="dash"),
-                hovertemplate=(
-                    f"<b>Transformer {trafo_idx}</b><br>"
-                    f"Name: {row.get('name', '')}<br>"
-                    f"HV bus: {row['hv_bus']}<br>LV bus: {row['lv_bus']}<extra></extra>"
-                ),
-                name=label, legendgroup=label,
-                showlegend=label not in used_branch_labels,
-            ))
-            used_branch_labels.add(label)
+            hover = (f"<b>Transformer {trafo_idx}</b><br>Name: {row.get('name', '')}<br>"
+                     f"HV bus: {row['hv_bus']}<br>LV bus: {row['lv_bus']}")
+            for trace in _trafo_symbol_traces([xy1, xy2], radius, TRAFO_COLOR, hover):
+                fig.add_trace(trace)
 
-    # Three-winding transformers.
     if hasattr(net, "trafo3w") and not net.trafo3w.empty:
         for trafo_idx, row in net.trafo3w.iterrows():
-            for bus_a, bus_b in [("hv_bus", "mv_bus"), ("hv_bus", "lv_bus"), ("mv_bus", "lv_bus")]:
-                xy1 = _get_bus_xy(net, row[bus_a])
-                xy2 = _get_bus_xy(net, row[bus_b])
-                if xy1 is None or xy2 is None:
-                    continue
+            points = [_get_bus_xy(net, row[bus]) for bus in ("hv_bus", "mv_bus", "lv_bus")]
+            if any(point is None for point in points):
+                continue
+            hover = (f"<b>Three-winding transformer {trafo_idx}</b><br>Name: {row.get('name', '')}<br>"
+                     f"HV bus: {row['hv_bus']}<br>MV bus: {row['mv_bus']}<br>LV bus: {row['lv_bus']}")
+            for trace in _trafo_symbol_traces(points, radius, TRAFO_COLOR, hover):
+                fig.add_trace(trace)
 
-                fig.add_trace(
-                    go.Scatter(
-                        x=[xy1[0], xy2[0]],
-                        y=[xy1[1], xy2[1]],
-                        mode="lines",
-                        line=dict(color="rgba(52,73,94,0.75)", width=2, dash="dash"),
-                        hoverinfo="text",
-                        hovertext=(
-                            f"<b>Trafo3W {trafo_idx}</b><br>"
-                            f"{bus_a}: {row[bus_a]}<br>"
-                            f"{bus_b}: {row[bus_b]}"
-                        ),
-                        name="Three-winding transformer",
-                        legendgroup="Three-winding transformer",
-                        showlegend="Three-winding transformer" not in used_branch_labels,
-                    )
-                )
-                used_branch_labels.add("Three-winding transformer")
+    for trace in _symbol_legend_traces(net):
+        fig.add_trace(trace)
 
     # ------------------------------------------------------------------
     # 3. Buses
@@ -2143,23 +2226,30 @@ def plot_interactive_powerflow_html(
                     showlegend=False,
                 )
             )
-    # ------------------------------------------------------------------
-    # 2. Two-winding transformers
-    # ------------------------------------------------------------------
+
+    for switch_idx, row, coupler, closed in _bus_bus_switches(net):
+        xy1 = _xy(row["bus"])
+        xy2 = _xy(row["element"])
+        if xy1 is None or xy2 is None:
+            continue
+        kind = "Bus coupler" if coupler else "Bus-bus switch"
+        hover = (f"<b>{kind} {switch_idx}</b> ({'closed' if closed else 'open'})<br>"
+                 f"Bus {row['bus']} to bus {row['element']}")
+        for trace in _bus_switch_traces(xy1, xy2, coupler, closed, hover):
+            fig.add_trace(trace)
+
+    radius = _symbol_radius(net)
     if hasattr(net, "trafo") and not net.trafo.empty:
         for trafo_idx, row in net.trafo.iterrows():
             xy1 = _xy(row["hv_bus"])
             xy2 = _xy(row["lv_bus"])
-
             if xy1 is None or xy2 is None:
                 continue
-
             loading = _safe_res(net.res_trafo, trafo_idx, "loading_percent")
             p_hv = _safe_res(net.res_trafo, trafo_idx, "p_hv_mw")
             q_hv = _safe_res(net.res_trafo, trafo_idx, "q_hv_mvar")
             p_lv = _safe_res(net.res_trafo, trafo_idx, "p_lv_mw")
             q_lv = _safe_res(net.res_trafo, trafo_idx, "q_lv_mvar")
-
             hover_text = (
                 f"<b>Transformer {trafo_idx}</b><br>"
                 f"Name: {row.get('name', '')}<br>"
@@ -2171,25 +2261,14 @@ def plot_interactive_powerflow_html(
                 f"P LV: {_fmt(p_lv, 3)} MW<br>"
                 f"Q LV: {_fmt(q_lv, 3)} MVAr"
             )
+            for trace in _trafo_symbol_traces([xy1, xy2], radius, _trafo_color(loading), hover_text):
+                fig.add_trace(trace)
 
-            fig.add_trace(
-                go.Scatter(
-                    x=[xy1[0], xy2[0]],
-                    y=[xy1[1], xy2[1]],
-                    mode="lines",
-                    line=dict(color="rgba(52,73,94,0.80)", width=line_width, dash="dash"),
-                    hoverinfo="text",
-                    hovertext=hover_text,
-                    name="Transformers",
-                    showlegend=False,
-                )
-            )
-
-    # ------------------------------------------------------------------
-    # 3. Three-winding transformers
-    # ------------------------------------------------------------------
     if hasattr(net, "trafo3w") and not net.trafo3w.empty:
         for trafo_idx, row in net.trafo3w.iterrows():
+            points = [_xy(row[bus]) for bus in ("hv_bus", "mv_bus", "lv_bus")]
+            if any(point is None for point in points):
+                continue
             loading = _safe_res(net.res_trafo3w, trafo_idx, "loading_percent")
             p_hv = _safe_res(net.res_trafo3w, trafo_idx, "p_hv_mw")
             q_hv = _safe_res(net.res_trafo3w, trafo_idx, "q_hv_mvar")
@@ -2197,40 +2276,20 @@ def plot_interactive_powerflow_html(
             q_mv = _safe_res(net.res_trafo3w, trafo_idx, "q_mv_mvar")
             p_lv = _safe_res(net.res_trafo3w, trafo_idx, "p_lv_mw")
             q_lv = _safe_res(net.res_trafo3w, trafo_idx, "q_lv_mvar")
+            hover_text = (
+                f"<b>Three-winding transformer {trafo_idx}</b><br>"
+                f"Name: {row.get('name', '')}<br>"
+                f"HV bus: {row['hv_bus']}<br>MV bus: {row['mv_bus']}<br>LV bus: {row['lv_bus']}<br>"
+                f"Loading: {_fmt(loading, 2)}%<br>"
+                f"P HV: {_fmt(p_hv, 3)} MW | Q HV: {_fmt(q_hv, 3)} MVAr<br>"
+                f"P MV: {_fmt(p_mv, 3)} MW | Q MV: {_fmt(q_mv, 3)} MVAr<br>"
+                f"P LV: {_fmt(p_lv, 3)} MW | Q LV: {_fmt(q_lv, 3)} MVAr"
+            )
+            for trace in _trafo_symbol_traces(points, radius, _trafo_color(loading), hover_text):
+                fig.add_trace(trace)
 
-            for bus_a, bus_b in [("hv_bus", "mv_bus"), ("hv_bus", "lv_bus"), ("mv_bus", "lv_bus")]:
-                if bus_a not in row.index or bus_b not in row.index:
-                    continue
-
-                xy1 = _xy(row[bus_a])
-                xy2 = _xy(row[bus_b])
-
-                if xy1 is None or xy2 is None:
-                    continue
-
-                hover_text = (
-                    f"<b>Three-winding transformer {trafo_idx}</b><br>"
-                    f"Name: {row.get('name', '')}<br>"
-                    f"{bus_a}: {row[bus_a]}<br>"
-                    f"{bus_b}: {row[bus_b]}<br>"
-                    f"Loading: {_fmt(loading, 2)}%<br>"
-                    f"P HV: {_fmt(p_hv, 3)} MW | Q HV: {_fmt(q_hv, 3)} MVAr<br>"
-                    f"P MV: {_fmt(p_mv, 3)} MW | Q MV: {_fmt(q_mv, 3)} MVAr<br>"
-                    f"P LV: {_fmt(p_lv, 3)} MW | Q LV: {_fmt(q_lv, 3)} MVAr"
-                )
-
-                fig.add_trace(
-                    go.Scatter(
-                        x=[xy1[0], xy2[0]],
-                        y=[xy1[1], xy2[1]],
-                        mode="lines",
-                        line=dict(color="rgba(52,73,94,0.75)", width=3, dash="dash"),
-                        hoverinfo="text",
-                        hovertext=hover_text,
-                        name="3W Transformers",
-                        showlegend=False,
-                    )
-                )
+    for trace in _symbol_legend_traces(net, overload_note=True):
+        fig.add_trace(trace)
 
     # ------------------------------------------------------------------
     # 4. Buses colored by voltage magnitude
@@ -2908,23 +2967,17 @@ def _build_powerflow_state_traces_for_slider(
             showlegend=bool(show_legend_items),
         ))
 
-    for switch_idx, row in _closed_bus_couplers(net):
+    for switch_idx, row, coupler, closed in _bus_bus_switches(net):
         xy1 = _xy(row["bus"])
         xy2 = _xy(row["element"])
         if xy1 is None or xy2 is None:
             continue
-        traces.append(go.Scatter(
-            x=[xy1[0], xy2[0]], y=[xy1[1], xy2[1]], mode="lines",
-            line=dict(color="#db2777", width=2.6, dash="dot"),
-            hovertemplate=(
-                f"<b>{panel_name} | Closed bus coupler {switch_idx}</b><br>"
-                f"Bus {row['bus']} to bus {row['element']}<extra></extra>"
-            ),
-            name="Closed substation bus coupler",
-            showlegend=bool(show_legend_items),
-        ))
+        kind = "Bus coupler" if coupler else "Bus-bus switch"
+        hover = (f"<b>{panel_name} | {kind} {switch_idx}</b> ({'closed' if closed else 'open'})<br>"
+                 f"Bus {row['bus']} to bus {row['element']}")
+        traces.extend(_bus_switch_traces(xy1, xy2, coupler, closed, hover))
 
-    # Two-winding transformers.
+    radius = _symbol_radius(net)
     if hasattr(net, "trafo") and not net.trafo.empty:
         for trafo_idx, row in net.trafo.iterrows():
             xy1 = _xy(row["hv_bus"])
@@ -2938,46 +2991,24 @@ def _build_powerflow_state_traces_for_slider(
                 f"HV bus: {row['hv_bus']}<br>LV bus: {row['lv_bus']}<br>"
                 f"Loading: {_fmt(loading, 2)}%"
             )
-            traces.append(
-                go.Scatter(
-                    x=[xy1[0], xy2[0]],
-                    y=[xy1[1], xy2[1]],
-                    mode="lines",
-                    line=dict(color="#475569", width=max(2.4, line_width - 0.4), dash="dash"),
-                    hovertemplate=hover_text + "<extra></extra>",
-                    name="Transformer",
-                    showlegend=False,
-                )
-            )
+            traces.extend(_trafo_symbol_traces([xy1, xy2], radius, _trafo_color(loading), hover_text))
 
-    # Three-winding transformers.
     if hasattr(net, "trafo3w") and not net.trafo3w.empty:
         for trafo_idx, row in net.trafo3w.iterrows():
+            points = [_xy(row[bus]) for bus in ("hv_bus", "mv_bus", "lv_bus")]
+            if any(point is None for point in points):
+                continue
             loading = _safe_res(net.res_trafo3w, trafo_idx, "loading_percent") if hasattr(net, "res_trafo3w") else np.nan
-            for bus_a, bus_b in [("hv_bus", "mv_bus"), ("hv_bus", "lv_bus"), ("mv_bus", "lv_bus")]:
-                if bus_a not in row.index or bus_b not in row.index:
-                    continue
-                xy1 = _xy(row[bus_a])
-                xy2 = _xy(row[bus_b])
-                if xy1 is None or xy2 is None:
-                    continue
-                hover_text = (
-                    f"<b>{panel_name} | Three-winding transformer {trafo_idx}</b><br>"
-                    f"Name: {row.get('name', '')}<br>"
-                    f"{bus_a}: {row[bus_a]}<br>{bus_b}: {row[bus_b]}<br>"
-                    f"Loading: {_fmt(loading, 2)}%"
-                )
-                traces.append(
-                    go.Scatter(
-                        x=[xy1[0], xy2[0]],
-                        y=[xy1[1], xy2[1]],
-                        mode="lines",
-                        line=dict(color="#475569", width=2.4, dash="dash"),
-                        hovertemplate=hover_text + "<extra></extra>",
-                        name="3W transformer",
-                        showlegend=False,
-                    )
-                )
+            hover_text = (
+                f"<b>{panel_name} | Three-winding transformer {trafo_idx}</b><br>"
+                f"Name: {row.get('name', '')}<br>"
+                f"HV bus: {row['hv_bus']}<br>MV bus: {row['mv_bus']}<br>LV bus: {row['lv_bus']}<br>"
+                f"Loading: {_fmt(loading, 2)}%"
+            )
+            traces.extend(_trafo_symbol_traces(points, radius, _trafo_color(loading), hover_text))
+
+    if show_legend_items:
+        traces.extend(_symbol_legend_traces(net, overload_note=True))
 
     # Buses.
     bus_x, bus_y, bus_text, bus_vm, bus_label = [], [], [], [], []
