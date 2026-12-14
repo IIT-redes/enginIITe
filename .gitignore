@@ -2,6 +2,7 @@
 __pycache__/
 *.pyc
 *.egg-info/
+.venv/
 
 # Written by the runs, in any workspace
 data_out/

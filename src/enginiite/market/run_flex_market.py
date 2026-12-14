@@ -437,8 +437,9 @@ def _cons_indexing(_grb_model, _vars, _res_parameters, _sens_matrix_cm, _sens_ma
                         _name_eq = 'C#08a_Smax_l' + str(_pos) + '_t' + str(_t)
                         _grb_model.addConstr(_s_init.iloc[_pos, _c_si] - k_market - beta[_pos, t_aux] <= _s_max.iloc[_pos, 0] - _ds_tol.iloc[_pos, _c_ds], name=_name_eq)
 
-                        _name_cong = 'C#08b_CM_l' + str(_pos) + '_t' + str(_t)
-                        _grb_model.addConstr(_cong_needs.iloc[_pos, _c_cn] - k_market - beta[_pos, t_aux] <= 0, name=_name_cong)
+                        if abs(_cong_needs.iloc[_pos, _c_cn]) > 0:
+                            _name_cong = 'C#08b_CM_l' + str(_pos) + '_t' + str(_t)
+                            _grb_model.addConstr(_cong_needs.iloc[_pos, _c_cn] - k_market - beta[_pos, t_aux] <= 0, name=_name_cong)
                     else:
                         _name_eq = 'C#08a_Smax_l' + str(_pos) + '_t' + str(_t)  # - beta[_pos, t_aux] added
                         _grb_model.addConstr(_s_init.iloc[_pos, _c_si] - k_market - beta[_pos, t_aux]<= _s_max.iloc[_pos, 0] - _ds_tol.iloc[_pos, _c_ds], name=_name_eq)
