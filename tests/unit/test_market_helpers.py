@@ -4,7 +4,12 @@ Run them from the repository folder, the one that contains pyproject.toml.
 
     python -m unittest discover -s tests/unit
 """
+import contextlib
+import io
 import unittest
+
+import gurobipy as gp
+import pandas as pd
 
 from enginiite.market import run_flex_market as market
 
@@ -80,6 +85,37 @@ class VoltageOptimisationLimitsTests(unittest.TestCase):
 
     def test_a_zero_width_band_is_accepted(self):
         self.assertEqual(market._resolve_voltage_optimization_limits(0.95, 1.05, 0.0, 1.0, 1.0), (1.0, 1.0))
+
+
+class CongestionNeedConstraintTests(unittest.TestCase):
+    def constraint_names(self, needs):
+        try:
+            model = gp.Model()
+        except gp.GurobiError as error:
+            if 'licen' not in str(error).lower():
+                raise
+            raise unittest.SkipTest('no valid Gurobi licence (%s)' % error) from None
+        self.addCleanup(model.dispose)
+        model.Params.OutputFlag = 0
+        assets = ['L%d' % i for i in range(len(needs))]
+        hour = 5
+        s_init = pd.DataFrame({hour: [90.0] * len(assets)}, index=assets)
+        s_max = pd.DataFrame({0: [100.0] * len(assets)}, index=assets)
+        ds_tol = pd.DataFrame({hour: [0.0] * len(assets)}, index=assets)
+        cong_needs = pd.DataFrame({hour: needs}, index=assets)
+        with contextlib.redirect_stderr(io.StringIO()):
+            variables, _ = market._var_indexing(model, {}, 1, len(assets), 1)
+            market._cons_indexing(model, variables, {}, None, None, [hour], [], [hour], s_init, s_max, ds_tol,
+                                  cong_needs, assets, [], None, 0.95, 1.05, 0.0, None, 'CM', False, False, False, 1,
+                                  _vmin_opt=0.95, _vmax_opt=1.05)
+        model.update()
+        return {c.ConstrName for c in model.getConstrs()}
+
+    def test_the_need_constraint_is_written_only_for_a_congested_branch_with_a_need(self):
+        names = self.constraint_names([0.3, 0.0, -0.2])
+        self.assertEqual(sorted(n for n in names if n.startswith('C#08b')), ['C#08b_CM_l0_t5', 'C#08b_CM_l2_t5'])
+        self.assertEqual(sorted(n for n in names if n.startswith('C#08a')),
+                         ['C#08a_Smax_l0_t5', 'C#08a_Smax_l1_t5', 'C#08a_Smax_l2_t5'])
 
 
 if __name__ == '__main__':

@@ -9,10 +9,12 @@ import unittest
 from pathlib import Path
 
 import matplotlib
+import numpy as np
+import pandapower as pp
 
 matplotlib.use('Agg')
 
-from enginiite.visualization import market_analytics, technical_accuracy  # noqa: E402
+from enginiite.visualization import market_analytics, plot_network, technical_accuracy  # noqa: E402
 
 TITLES = {
     'ActivationPersistence_CIGRE_MV_CMVC_PQ_VL01_F01_SK01_L120':
@@ -92,6 +94,43 @@ class SearchPathTests(unittest.TestCase):
         self.assertEqual(technical_accuracy._tech_acc_discover_scenario_roots_v11(str(folder), None, None), [])
         explicit = technical_accuracy._tech_acc_discover_scenario_roots_v11(str(folder), None, [str(folder / 'a')])
         self.assertEqual(explicit, [os.path.abspath(str(folder / 'a'))])
+
+
+class TopologySymbolTests(unittest.TestCase):
+    def test_a_transformer_is_red_only_above_100_percent_loading(self):
+        self.assertEqual(plot_network._trafo_color(100.0), plot_network.TRAFO_COLOR)
+        self.assertEqual(plot_network._trafo_color(100.01), plot_network.TRAFO_OVERLOAD_COLOR)
+        self.assertEqual(plot_network._trafo_color(float('nan')), plot_network.TRAFO_COLOR)
+
+    def test_the_two_circles_of_a_transformer_overlap_and_each_connection_ends_on_its_circle(self):
+        wires, centres, r = plot_network._trafo_symbol_geometry([(0.0, 0.0), (2.0, 0.0)], 0.5)
+        self.assertAlmostEqual(r, 0.45)
+        self.assertEqual(len(centres), 2)
+        self.assertLess(np.hypot(*(centres[1] - centres[0])), 2 * r)
+        for (bus, edge), centre in zip(wires, centres):
+            self.assertAlmostEqual(np.hypot(*(edge - centre)), r)
+            self.assertLess(np.hypot(*(edge - bus)), np.hypot(*(centre - bus)))
+
+    def test_a_three_winding_transformer_has_three_circles(self):
+        _, centres, _ = plot_network._trafo_symbol_geometry([(0.0, 0.0), (2.0, 0.0), (1.0, 2.0)], 0.5)
+        self.assertEqual(len(centres), 3)
+
+    def test_bus_couplers_are_drawn_open_or_closed_and_other_bus_switches_only_when_closed(self):
+        net = pp.create_empty_network()
+        b0, b1, b2 = (pp.create_bus(net, vn_kv=20.0) for _ in range(3))
+        b3 = pp.create_bus(net, vn_kv=0.4)
+        b4 = pp.create_bus(net, vn_kv=20.0, type='n')
+        closed_coupler = pp.create_switch(net, b0, b1, et='b', closed=True, type='CB')
+        open_coupler = pp.create_switch(net, b1, b2, et='b', closed=False, type='CB')
+        other_voltage = pp.create_switch(net, b2, b3, et='b', closed=True, type='CB')
+        pp.create_switch(net, b0, b3, et='b', closed=False, type='CB')
+        disconnector = pp.create_switch(net, b0, b2, et='b', closed=True, type='DS')
+        to_node = pp.create_switch(net, b1, b4, et='b', closed=True, type='CB')
+        drawn = {idx: (coupler, closed) for idx, _, coupler, closed in plot_network._bus_bus_switches(net)}
+        self.assertEqual(drawn, {closed_coupler: (True, True), open_coupler: (True, False),
+                                 other_voltage: (False, True), disconnector: (False, True), to_node: (False, True)})
+        legend = [trace.name for trace in plot_network._symbol_legend_traces(net)]
+        self.assertEqual(legend, ['Bus coupler (closed)', 'Bus coupler or tie breaker (open)'])
 
 
 

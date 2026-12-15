@@ -19,6 +19,7 @@ from contextlib import contextmanager
 
 import enginiite.visualization.plot_network as plot_net
 import enginiite.visualization.market_analytics as mkt_viz
+import enginiite.visualization.load_duration_curves as ldc_viz
 import enginiite.visualization.network_consistency_audit as consistency_viz
 import enginiite.visualization.consistency_check as kpi_consistency_viz
 from enginiite.visualization import technical_accuracy as tech_viz
@@ -168,6 +169,24 @@ def case_figures(cfg_file, file_cfg_name, path_dict, params_dict, net, ts_result
                 physical_loading_limit=None,
                 cm_detection_limit=params_dict['current_detection_limit'],
                 opt_loading_target=params_dict['current_optimization_target'])
+        try:
+            with STAGE_TIMER.stage('load duration curves'):
+                ldc_viz.draw_load_duration_curves(
+                    net=net,
+                    ts_results=ts_results,
+                    output_folder=os.path.join(visual_root, 'network_technical_analytics', 'load_duration_curves'),
+                    v_min=v_min,
+                    v_max=v_max,
+                    line_limit=params_dict['line_overload_limit'],
+                    trafo_limit=params_dict['trafo_overload_limit'],
+                    post_ts_root=output_ts_root,
+                    as_timesteps=params_dict.get('window_as_timesteps', True),
+                    save_png=viz_cfg.get('save_png', True),
+                    save_pdf=viz_cfg.get('save_pdf', True),
+                    save_svg=viz_cfg.get('save_svg', False),
+                    settings=viz_cfg.get('load_duration_curves'))
+        except Exception as exc:
+            print(f"[Load duration curves] Skipped: {exc}")
 
     # 3. Technical comparison: the scenarios of the study side by side. Every case redraws it with the sibling
     #    scenarios that have finished, so the last case leaves the whole comparison.

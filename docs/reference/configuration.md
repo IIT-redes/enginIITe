@@ -188,5 +188,6 @@ Every run writes the same figures, whatever the network. Each scenario folder ge
 | `save_svg` | `false` | Also save the static topology as SVG. No effect while the topology pages are HTML only. |
 | `consistency_checks` | `false` | Network consistency audit and the KPI consistency check across scenarios, written to `comparison/network_consistency_audit/` and `ConsistencyCheck/`. |
 | `kpi_plots` | `false` | KPI figures of the run. The KPI workbook is always written. |
+| `load_duration_curves` | see meaning | Duration curves before and after the market in `network_technical_analytics/load_duration_curves/` with the workbook `load_duration_curves.xlsx`. Optional keys: `enabled` (`true`), `elements` (`violated`: every line, transformer and bus outside its limits before the market; `all`: every one), `before_market` (`true`), `after_market` (`true`), `voltage_deviation` (`true`: also the voltage deviation duration curve of each bus). |
 
 The older keys `run_network_consistency_audit`, `run_kpi_consistency_check` and `run_kpi_plots`, and the master switch `enabled`, still work when the matching category is missing.

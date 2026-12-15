@@ -24,7 +24,7 @@ def shipped_configurations():
 
 class ShippedExamplesValidateTests(unittest.TestCase):
     def test_there_are_configurations_to_check(self):
-        self.assertEqual(len(list(shipped_configurations())), 2)
+        self.assertEqual(len(list(shipped_configurations())), 3)
 
     def test_every_shipped_configuration_has_no_errors(self):
         for workspace, config in shipped_configurations():

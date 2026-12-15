@@ -57,7 +57,7 @@ $$
 N_{\ell,t} - k_{\ell,t} - \beta_{\ell,t} \le 0 \qquad \text{(C08b)}
 $$
 
-Since $\delta_{\ell} \ge 0$ and the need is measured from the detection limit, C08a is the stricter of the two and C08b is redundant in practice. When the hours are studied as independent scenarios, each scenario constrains only the elements it monitors.
+C08b is written only where $N_{\ell,t} \neq 0$. Since $\delta_{\ell} \ge 0$ and the need is measured from the detection limit, C08a is the stricter of the two and C08b is redundant in practice. When the hours are studied as independent scenarios, each scenario constrains only the elements it monitors.
 
 ### Voltage control
 

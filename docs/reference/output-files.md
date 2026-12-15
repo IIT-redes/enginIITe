@@ -73,8 +73,10 @@ The folder `visualization/` holds interactive HTML pages that open in any web br
 | Folder | What it shows | Written when |
 |---|---|---|
 | `network_topology/` | The network with its FSPs, and the network before and after the market hour by hour | Always |
-| `network_technical_analytics/` | Voltage and congestion maps, cleared flexibility, storage and not served flexibility, in the folders `voltage_congestion/`, `flexibility_activation/`, `storage_operation/` and `slack_diagnostics/` | Always |
+| `network_technical_analytics/` | Voltage and congestion maps, cleared flexibility, storage and not served flexibility, in the folders `voltage_congestion/`, `flexibility_activation/`, `storage_operation/` and `slack_diagnostics/`, and the duration curves in `load_duration_curves/` | Always; `load_duration_curves/` by default only when an element is outside its limits before the market |
 | `showcase/` | State of charge of the batteries, congestion by asset and voltage by bus | Always |
+
+The folder `load_duration_curves/` holds images instead of HTML pages: the load duration curve of each line and transformer, and the voltage duration curve and the voltage deviation duration curve of each bus, each with the curve before and after the market. The workbook `load_duration_curves.xlsx` in the same folder has a summary, the sorted values of each curve with their time steps, and the chronological series. The setting `load_duration_curves` of the configuration chooses the elements and the curves.
 
 The run folder also has `comparison/technical comparison/`, which sets the scenarios of the study side by side. It is written after every scenario and holds the whole comparison after the last one.
 

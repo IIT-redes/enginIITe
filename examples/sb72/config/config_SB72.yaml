@@ -588,3 +588,25 @@ visualization:
     # Values: True or False.
     # Default if omitted: False.
     kpi_plots: True
+
+    # Folder network_technical_analytics/load_duration_curves/: duration curves before and after the
+    # market (loading of lines and transformers; voltage and voltage deviation of buses) and the
+    # workbook load_duration_curves.xlsx with their data. Each key is optional.
+    load_duration_curves:
+      # Draw the curves and write the workbook.
+      # Values: True or False. Default if omitted: True.
+      enabled: True
+      # 'violated': every line, transformer and bus outside its limits before the market in at least
+      # one time step. 'all': every line, transformer and bus of the network.
+      # Values: 'violated' or 'all'. Default if omitted: 'violated'.
+      elements: 'violated'
+      # Curve before the market (pre-market power flow).
+      # Values: True or False. Default if omitted: True.
+      before_market: True
+      # Curve after the market (final AC power flow; time steps the market did not clear keep their
+      # pre-market value).
+      # Values: True or False. Default if omitted: True.
+      after_market: True
+      # Buses: also the voltage deviation duration curve (absolute deviation from 1 pu, % of nominal).
+      # Values: True or False. Default if omitted: True.
+      voltage_deviation: True
