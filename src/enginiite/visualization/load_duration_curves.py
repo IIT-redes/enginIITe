@@ -279,7 +279,7 @@ def _figures(element, voltage_deviation):
 def draw_load_duration_curves(net, ts_results, output_folder, v_min, v_max, line_limit=100.0, trafo_limit=100.0,
                               post_ts_root=None, as_timesteps=True, save_png=True, save_pdf=True, save_svg=False,
                               settings=None, case_root=None, market_result_file=None, alpha_cost=None,
-                              beta_cost=None):
+                              beta_cost=None, draw_figures=True):
     """Draw the duration curves before and after the market and save the Excel data.
 
     net: the pandapower network (element names); ts_results: the pre-market time series of the whole window
@@ -289,8 +289,9 @@ def draw_load_duration_curves(net, ts_results, output_folder, v_min, v_max, line
     is an independent scenario; settings: the YAML block visualization -> load_duration_curves (enabled, elements,
     before_market, after_market, voltage_deviation), or None for the defaults; case_root, market_result_file: the
     case folder and its final market result workbook, for the market sheets (left out when None); alpha_cost,
-    beta_cost: prices of the not served flexibility [EUR per unit of alpha and beta].  Returns the path of the
-    workbook, or None when nothing is drawn.
+    beta_cost: prices of the not served flexibility [EUR per unit of alpha and beta]; draw_figures: False writes
+    the workbook only (visualization.figures False).  Returns the path of the workbook, or None when nothing is
+    drawn.
     """
     cfg = _settings(settings)
     if not cfg["enabled"] or not (cfg["before_market"] or cfg["after_market"]):
@@ -316,7 +317,8 @@ def draw_load_duration_curves(net, ts_results, output_folder, v_min, v_max, line
             continue
         for figure in _figures(element, cfg["voltage_deviation"]):
             stem = f"LDC_{element['table']}_{element['index']}_{_safe(element['name'])}{figure['suffix']}"
-            _draw(figure, curves, os.path.join(output_folder, stem), step_word, formats)
+            if draw_figures:
+                _draw(figure, curves, os.path.join(output_folder, stem), step_word, formats)
 
             quantity = f"{figure['quantity']} [{figure['unit']}]"
             n = len(element["series"])
@@ -373,5 +375,8 @@ def draw_load_duration_curves(net, ts_results, output_folder, v_min, v_max, line
             notes.append(f"Market sheets not written: {exc}")
     path = os.path.join(output_folder, WORKBOOK)
     _write_workbook(path, rows, sheets, chronological, notes, market)
-    print(f"[Load duration curves] {len(rows)} figure(s) of {len(elements)} element(s): {path}")
+    if draw_figures:
+        print(f"[Load duration curves] {len(rows)} figure(s) of {len(elements)} element(s): {path}")
+    else:
+        print(f"[Load duration curves] Figures switched off; workbook of {len(elements)} element(s) only: {path}")
     return path

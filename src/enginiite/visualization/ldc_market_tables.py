@@ -151,14 +151,14 @@ def procured_flexibility(settlement):
 def penalties(market_result_file, alpha_cost, beta_cost):
     """Alpha and beta penalty [EUR] of every hour from the final market result workbook."""
     out = {}
-    book = pd.ExcelFile(market_result_file)
-    for key, sheet, cost in (("alpha", "ABS_alpha_primo", alpha_cost), ("beta", "ABS_beta", beta_cost)):
-        if sheet not in book.sheet_names:
-            out[key] = pd.Series(dtype=float)
-            continue
-        frame = _hourly(pd.read_excel(book, sheet, index_col=0)).fillna(0.0)
-        price = float(cost) if cost is not None else np.nan
-        out[key] = frame.abs().sum(axis=0) * price
+    with pd.ExcelFile(market_result_file) as book:
+        for key, sheet, cost in (("alpha", "ABS_alpha_primo", alpha_cost), ("beta", "ABS_beta", beta_cost)):
+            if sheet not in book.sheet_names:
+                out[key] = pd.Series(dtype=float)
+                continue
+            frame = _hourly(pd.read_excel(book, sheet, index_col=0)).fillna(0.0)
+            price = float(cost) if cost is not None else np.nan
+            out[key] = frame.abs().sum(axis=0) * price
     return out["alpha"], out["beta"]
 
 

@@ -173,12 +173,20 @@ These appear in some example files but nothing in the platform reads them, so ch
 
 ## Visualization section
 
-The optional `visualization` block sets how the topology pages look and which optional figures a run adds. If the block or a key is missing, the default below is used.
+The optional `visualization` block sets which figures a run draws and how the topology pages look. If the block or a key is missing, the default below is used.
 
-Every run writes the same figures, whatever the network. Each scenario folder gets `visualization/network_topology/`, `network_technical_analytics/` and `showcase/`, and the run folder gets `comparison/technical comparison/`. None of them has a switch. See [Output files](output-files.md#figures-of-a-scenario).
+The figures have two levels of switches. The master switch `figures` turns every figure of the run on or off, also figures that have no switch of their own; set it to `false` for fast runs. When it is `true`, every figure folder has its own switch, named after the folder, and a folder whose switch is `false` is never drawn. A folder switch that is missing follows `figures`. The workbook of `load_duration_curves` is data, not a figure, so it is still written when `figures` is `false`. See [Output files](output-files.md#figures-of-a-scenario).
 
 | Key | Default | Meaning |
 |---|---|---|
+| `figures` | `true` | Master switch of every figure. `false` draws no figure at all. |
+| `network_topology` | `figures` | Folder `visualization/network_topology/` of each scenario. |
+| `network_technical_analytics` | `figures` | Folder `visualization/network_technical_analytics/` of each scenario. Its subfolder `load_duration_curves/` follows the block `load_duration_curves`. |
+| `showcase` | `figures` | Folder `visualization/showcase/` of each scenario. |
+| `technical_comparison` | `figures` | Folder `comparison/technical comparison/` of the run. |
+| `network_consistency_audit` | `figures` | Folder `comparison/network_consistency_audit/` of the run. |
+| `consistency_check` | `figures` | Folder `ConsistencyCheck/` of the run, the KPI consistency check across scenarios. |
+| `kpi_results` | `figures` | KPI figures in `KPI_results_<...>/`. The KPI workbook is always written. |
 | `interactive_pf_hour` | `0` | Time step shown in the pre-market and post-market pages when no studied time step is found. |
 | `plot_fsp_resources` | `true` | Mark the FSP locations on the topology pages. |
 | `topology_label_mode` | `compact` | FSP labels on the topology, `compact`, `full` or `none`. No effect while the topology pages are HTML only. |
@@ -186,8 +194,6 @@ Every run writes the same figures, whatever the network. Each scenario folder ge
 | `show_resource_table` | `false` | Add a table of FSP resources next to the topology. |
 | `save_png`, `save_pdf` | `true` | Formats of the static topology. No effect while the topology pages are HTML only. |
 | `save_svg` | `false` | Also save the static topology as SVG. No effect while the topology pages are HTML only. |
-| `consistency_checks` | `false` | Network consistency audit and the KPI consistency check across scenarios, written to `comparison/network_consistency_audit/` and `ConsistencyCheck/`. |
-| `kpi_plots` | `false` | KPI figures of the run. The KPI workbook is always written. |
-| `load_duration_curves` | see meaning | Duration curves before and after the market in `network_technical_analytics/load_duration_curves/` with the workbook `load_duration_curves.xlsx`. Optional keys: `enabled` (`true`), `elements` (`violated`: every line, transformer and bus outside its limits before the market; `all`: every one), `before_market` (`true`), `after_market` (`true`), `voltage_deviation` (`true`: also the voltage deviation duration curve of each bus). |
+| `load_duration_curves` | see meaning | Duration curves before and after the market in `network_technical_analytics/load_duration_curves/` with the workbook `load_duration_curves.xlsx`; with `figures` `false` only the workbook. Optional keys: `enabled` (`true`), `elements` (`violated`: every line, transformer and bus outside its limits before the market; `all`: every one), `before_market` (`true`), `after_market` (`true`), `voltage_deviation` (`true`: also the voltage deviation duration curve of each bus). |
 
-The older keys `run_network_consistency_audit`, `run_kpi_consistency_check` and `run_kpi_plots`, and the master switch `enabled`, still work when the matching category is missing.
+The keys of earlier versions are refused with a message that names their replacement: `consistency_checks` (now `network_consistency_audit` and `consistency_check`), `kpi_plots` (now `kpi_results`), `run_network_consistency_audit`, `run_kpi_consistency_check`, `run_kpi_plots`, and the master switches `enabled` and `run_analytics` (now `figures`).

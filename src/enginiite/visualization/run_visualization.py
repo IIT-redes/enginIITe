@@ -11,7 +11,8 @@ without changing what they draw, the order in which they draw it, or the folders
     viz.after_kpis(...)                     # after the KPI workbook
     viz.report_stage_times()                # at the very end
 
-Which figure families are drawn is decided by plan(cfg_file), from the visualization section of the YAML file.
+Which figure folders are drawn is decided by plan(cfg_file), from the visualization section of the YAML file
+(figure_switches.py).
 """
 import os
 import time
@@ -24,38 +25,22 @@ import enginiite.visualization.network_consistency_audit as consistency_viz
 import enginiite.visualization.consistency_check as kpi_consistency_viz
 from enginiite.visualization import technical_accuracy as tech_viz
 from enginiite.visualization import window_mode
+from enginiite.visualization import figure_switches
 from enginiite.visualization.showcase import generate_showcase
 
 
 # ------------------------------------------------------------------------------------------------ plan
-# The visualization YAML is organised in two levels, and this is the ONE place that reads it.
-#   1. Always produced, no setting at all:
-#        network_topology/              base, pre-market and post-market pages
-#        network_technical_analytics/   voltage/congestion heat maps, cleared flexibility, storage,
-#                                       not served flexibility
-#        showcase/                      storage state of charge, congestion by asset, voltage by bus
-#        comparison/technical comparison/   the scenarios of the study side by side
-#   2. Every other family is asked for by its CATEGORY (absent means False):
-#        consistency_checks     network consistency audit + KPI consistency check
-#        kpi_plots              KPI figures of the bundle
-# An older configuration that uses the previous per-family keys still works: when a category key is absent,
-# its legacy keys (and the legacy master switch 'enabled' / 'run_analytics') are read instead.
-VIZ_CATEGORIES = {
-    'consistency_checks': ('run_network_consistency_audit', 'run_kpi_consistency_check'),
-    'kpi_plots': ('run_kpi_plots',),
-}
-
-
+# The visualization YAML is read here and in figure_switches.py, nowhere else.
+#   figures                 master switch: False draws no figure at all, True lets the folder keys decide
+#   <folder key>            one key per output folder, named after the folder (see figure_switches.FOLDERS);
+#                           False never draws that folder, an absent key follows the master switch
+#   load_duration_curves    its own block; with figures False only its workbook (data) is written
 def plan(cfg_file):
-    """Return which figure families this run draws, as a dict of booleans."""
+    """Return which figure folders this run draws, as a dict of booleans (and set them for the figure modules)."""
     viz_cfg = cfg_file.get('visualization', {}) or {}
-    legacy_master = bool(viz_cfg.get('enabled', viz_cfg.get('run_analytics', True)))   # older configurations only
-    result = {'topology': True, 'technical_analytics': True}
-    for category, legacy_keys in VIZ_CATEGORIES.items():
-        if category in viz_cfg:
-            result[category] = bool(viz_cfg[category])
-        else:
-            result[category] = legacy_master and any(bool(viz_cfg.get(key, False)) for key in legacy_keys)
+    switches = figure_switches.configure(viz_cfg)
+    result = dict(switches['folders'])
+    result['figures'] = switches['figures']
     return result
 
 
@@ -127,8 +112,8 @@ def case_figures(cfg_file, file_cfg_name, path_dict, params_dict, net, ts_result
     pre_ts_root = path_dict['ts_out_root']
     market_result_file = market_file if os.path.isabs(market_file) else os.path.join(output_root, market_file)
 
-    # 1. Topology: base, pre-market and post-market pages and the comparison dashboard (always produced).
-    if viz_plan['topology']:
+    # 1. Topology: base, pre-market and post-market pages and the comparison dashboard (network_topology).
+    if viz_plan['network_topology']:
         prod_for_topology = 'PQ' if 'PQ' in fsp_dict else prod   # PQ holds the complete FSP set
         plot_net.plot_base_pre_post_topology_bundle_html(
             net=net,
@@ -153,8 +138,9 @@ def case_figures(cfg_file, file_cfg_name, path_dict, params_dict, net, ts_result
             dpi=300,
         )
 
-    # 2. Technical analytics: security envelope, voltage/congestion heat maps, activation, storage (always).
-    if viz_plan['technical_analytics']:
+    # 2. Technical analytics: security envelope, voltage/congestion heat maps, activation, storage
+    #    (network_technical_analytics; its accuracy maps go to comparison/technical comparison).
+    if viz_plan['network_technical_analytics']:
         with STAGE_TIMER.stage('market analytics (phase 1)'):
             mkt_viz.run_market_analytics_phase1(
                 pre_ts_root=pre_ts_root,
@@ -169,46 +155,38 @@ def case_figures(cfg_file, file_cfg_name, path_dict, params_dict, net, ts_result
                 physical_loading_limit=None,
                 cm_detection_limit=params_dict['current_detection_limit'],
                 opt_loading_target=params_dict['current_optimization_target'])
-        try:
-            with STAGE_TIMER.stage('load duration curves'):
-                ldc_viz.draw_load_duration_curves(
-                    net=net,
-                    ts_results=ts_results,
-                    output_folder=os.path.join(visual_root, 'network_technical_analytics', 'load_duration_curves'),
-                    v_min=v_min,
-                    v_max=v_max,
-                    line_limit=params_dict['line_overload_limit'],
-                    trafo_limit=params_dict['trafo_overload_limit'],
-                    post_ts_root=output_ts_root,
-                    as_timesteps=params_dict.get('window_as_timesteps', True),
-                    save_png=viz_cfg.get('save_png', True),
-                    save_pdf=viz_cfg.get('save_pdf', True),
-                    save_svg=viz_cfg.get('save_svg', False),
-                    settings=viz_cfg.get('load_duration_curves'),
-                    case_root=output_root,
-                    market_result_file=market_result_file,
-                    alpha_cost=params_dict.get('alpha_cost'),
-                    beta_cost=params_dict.get('beta_cost'))
-        except Exception as exc:
-            print(f"[Load duration curves] Skipped: {exc}")
 
-    # 3. Technical comparison: the scenarios of the study side by side. Every case redraws it with the sibling
-    #    scenarios that have finished, so the last case leaves the whole comparison.
-    with STAGE_TIMER.stage('technical comparison figures'):
-        tech_viz.technical_comparison(
-            pre_ts_root=pre_ts_root,
-            post_ts_root=output_ts_root,
-            market_result_file=market_result_file,
-            output_folder=visual_root,
-            market_tag=market_tag,
-            vmin=v_min,
-            vmax=v_max,
-        )
-
-    # 4. Showcase: storage state of charge, congestion by asset and voltage by bus.
+    # 3. Load duration curves before and after the market, with the Excel data (block load_duration_curves).
+    #    With figures False only the workbook is written: it is data, not a figure.
     try:
-        with STAGE_TIMER.stage('showcase figures'):
-            generate_showcase(
+        with STAGE_TIMER.stage('load duration curves'):
+            ldc_viz.draw_load_duration_curves(
+                net=net,
+                ts_results=ts_results,
+                output_folder=os.path.join(visual_root, 'network_technical_analytics', 'load_duration_curves'),
+                v_min=v_min,
+                v_max=v_max,
+                line_limit=params_dict['line_overload_limit'],
+                trafo_limit=params_dict['trafo_overload_limit'],
+                post_ts_root=output_ts_root,
+                as_timesteps=params_dict.get('window_as_timesteps', True),
+                save_png=viz_cfg.get('save_png', True),
+                save_pdf=viz_cfg.get('save_pdf', True),
+                save_svg=viz_cfg.get('save_svg', False),
+                settings=viz_cfg.get('load_duration_curves'),
+                case_root=output_root,
+                market_result_file=market_result_file,
+                alpha_cost=params_dict.get('alpha_cost'),
+                beta_cost=params_dict.get('beta_cost'),
+                draw_figures=viz_plan['figures'])
+    except Exception as exc:
+        print(f"[Load duration curves] Skipped: {exc}")
+
+    # 4. Technical comparison: the scenarios of the study side by side (technical_comparison). Every case redraws
+    #    it with the sibling scenarios that have finished, so the last case leaves the whole comparison.
+    if viz_plan['technical_comparison']:
+        with STAGE_TIMER.stage('technical comparison figures'):
+            tech_viz.technical_comparison(
                 pre_ts_root=pre_ts_root,
                 post_ts_root=output_ts_root,
                 market_result_file=market_result_file,
@@ -216,20 +194,38 @@ def case_figures(cfg_file, file_cfg_name, path_dict, params_dict, net, ts_result
                 market_tag=market_tag,
                 vmin=v_min,
                 vmax=v_max,
-                loading_limit=100.0,
             )
-    except Exception as exc:
-        print(f"[Showcase] Visualization skipped: {exc}")
+
+    # 5. Showcase: storage state of charge, congestion by asset and voltage by bus (showcase).
+    if viz_plan['showcase']:
+        try:
+            with STAGE_TIMER.stage('showcase figures'):
+                generate_showcase(
+                    pre_ts_root=pre_ts_root,
+                    post_ts_root=output_ts_root,
+                    market_result_file=market_result_file,
+                    output_folder=visual_root,
+                    market_tag=market_tag,
+                    vmin=v_min,
+                    vmax=v_max,
+                    loading_limit=100.0,
+                )
+        except Exception as exc:
+            print(f"[Showcase] Visualization skipped: {exc}")
 
 
 # ------------------------------------------------------------------------------------------------ all cases
 def bundle_figures(cfg_file, file_cfg_name, path_dict):
     """Figures of the whole run (all cases), drawn before the KPI workbook: the consistency audit."""
     viz_plan = plan(cfg_file)
-    print('Visualization plan: always topology, technical analytics, technical comparison and showcase; optional: '
-          + (', '.join(k for k in VIZ_CATEGORIES if viz_plan[k]) or 'none'))
+    if not viz_plan['figures']:
+        print('Visualization plan: figures False, no figure is drawn (the load-duration workbook still follows '
+              'load_duration_curves.enabled).')
+    else:
+        print('Visualization plan, folders drawn: ' + (', '.join(
+            key for key in figure_switches.FOLDERS if viz_plan[key]) or 'none'))
     config_path = os.path.join('config', file_cfg_name)
-    if viz_plan['consistency_checks']:
+    if viz_plan['network_consistency_audit']:
         try:
             consistency_viz.run_network_consistency_audit(scenario_roots=path_dict['net_out_root'],
                                                           config_path=config_path)
@@ -239,7 +235,7 @@ def bundle_figures(cfg_file, file_cfg_name, path_dict):
 
 def after_kpis(cfg_file, path_dict):
     """Steps that need the KPI workbook: the KPI consistency check."""
-    if plan(cfg_file)['consistency_checks']:
+    if plan(cfg_file)['consistency_check']:
         try:
             outputs = kpi_consistency_viz.run_consistency_check(bundle_root=path_dict['net_out_root'])
             print(f"[KPI Consistency Check] Results saved in: {outputs['output_dir']}")

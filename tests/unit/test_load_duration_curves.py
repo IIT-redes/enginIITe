@@ -1,6 +1,5 @@
 """Unit tests for the load duration curves before and after the market (enginiite.visualization.load_duration_curves)."""
 import contextlib
-import gc
 import io
 import os
 import tempfile
@@ -155,12 +154,16 @@ class DrawTests(unittest.TestCase):
         self.assertIsNone(self.draw(self.ts, settings={'enabled': False}))
         self.assertFalse((self.root / 'out').exists())
 
+    def test_only_the_workbook_is_written_when_the_figures_are_switched_off(self):
+        path = self.draw(self.ts, draw_figures=False)
+        self.assertEqual(Path(path), self.root / 'out' / ldc.WORKBOOK)
+        self.assertEqual(sorted(p.name for p in (self.root / 'out').iterdir()), [ldc.WORKBOOK])
+
 
 class MarketSheetTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.addCleanup(gc.collect)
         self.root = Path(self._tmp.name)
         self.result, self.pre, self.post = write_case(self.root)
 

@@ -97,6 +97,7 @@ def run(file_cfg_name, output=None):
     # Declare once whether the entries of simulation_window are
     # consecutive time steps of one scenario or independent scenarios (read by every figure).
     viz.set_window_mode(params_dict)
+    viz.plan(cfg_file)   # checks the visualization switches now, not after the markets
 
     # Load Pandapower Network
     net = io_file.import_network(cfg_file['network'])
@@ -702,7 +703,7 @@ def run(file_cfg_name, output=None):
     # Evaluate KPIs
     kpi_fcn.evaluate_kpis(_cfg_file=cfg_file, _paths=path_dict, _fsp_file=fsp_file,
                           _prods=cfg_file['ProductTAG'], _vls=cfg_file['VLTAG'], _fsps=cfg_file['FspTAG'],
-                          _draw_plots=viz.plan(cfg_file)['kpi_plots'], _draw_net=False)  # Category kpi_plots
+                          _draw_plots=viz.plan(cfg_file)['kpi_results'], _draw_net=False)  # Folder key kpi_results
 
     # KPI consistency check and comparison across cases
     viz.after_kpis(cfg_file=cfg_file, path_dict=path_dict)

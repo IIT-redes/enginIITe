@@ -72,6 +72,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from . import window_mode
+from . import figure_switches
 from . import figure_style
 
 
@@ -3023,14 +3024,15 @@ def run_market_analytics_phase1(
     _remove_error_diagnostics_folder(output_folder)
 
     # Requested accuracy figures: save HTML heatmaps and diagonal scatter plots
-    # to the bundle-level comparison/technical comparison folder.
-    _run_accuracy_comparison_plots_from_phase1(
-        output_folder=output_folder,
-        market_tag=market_tag,
-        vmin=vmin,
-        vmax=vmax,
-        sens_matrix_root=sens_matrix_root,
-    )
+    # to the bundle-level comparison/technical comparison folder (folder key technical_comparison).
+    if figure_switches.enabled("technical_comparison"):
+        _run_accuracy_comparison_plots_from_phase1(
+            output_folder=output_folder,
+            market_tag=market_tag,
+            vmin=vmin,
+            vmax=vmax,
+            sens_matrix_root=sens_matrix_root,
+        )
 
     # Optional sensitivity dashboard
     if sens_matrix_root is not None:
