@@ -53,10 +53,11 @@
 <!-- ABOUT THE PROJECT -->
 ## About The Project
 
-The EUniversal project, funded by the European Union, has developed a universal approach on the use of flexibility by Distribution System Operators (DSO) and their interaction with the new flexibility markets, enabled through the development of the concept of the Universal Market Enabling Interface (UMEI) – a unique approach to foster interoperability across Europe.
+enginIITe is a modular co-simulation platform for the techno-economic assessment of flexibility procurement mechanisms in electricity distribution networks. It integrates network operation and market modelling within a common framework to analyse how flexibility from distributed energy resources can support the efficient and reliable operation of distribution systems.
 
-The UMEI represents an innovative, agnostic, adaptable, modular and evolutionary approach that will be the basis for the development of new innovative services, market solutions and, above all, implementing the real mechanisms for active consumer, prosumer, and energy communities participation in the energy transition.
+The platform enables the identification of network constraints, quantification of flexibility needs, simulation of network-aware market-based optimisation and validation of market outcomes through power flow calculations. It supports the assessment of congestion management and voltage control services through active and reactive power flexibility.
 
+enginIITe aims to support researchers, system operators and policymakers in designing and comparing alternative flexibility procurement mechanisms, market designs and products, assessing their economic efficiency, technical effectiveness and implications for distribution network operation and planning.
 
 ### What It Does
 
