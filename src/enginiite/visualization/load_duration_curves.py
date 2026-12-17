@@ -17,11 +17,13 @@ Each figure holds the curve before the market (pre-market power flow) and the cu
 AC power flow; the market only changes the time steps it clears, so the other time steps keep their pre-market
 value); ``before_market`` and ``after_market`` switch each curve on or off.  The time outside the limits is
 shaded.  All curves are also written to one Excel workbook (load_duration_curves.xlsx): a summary, one sheet per
-figure with the sorted values and the time step each value comes from, the chronological series and notes.
+figure with the sorted values and the time step each value comes from, the chronological series and notes.  When
+the case folder and the market result file are given, the workbook also holds the market sheets of
+ldc_market_tables (costs, available and procured flexibility, residual network problems).
 
 Settings (YAML, visualization -> load_duration_curves): enabled, elements, before_market, after_market,
-voltage_deviation; all optional.  The module needs only pandas, numpy and matplotlib, so it can be copied between
-code bases unchanged.
+voltage_deviation; all optional.  The module needs only pandas, numpy, matplotlib and the sibling module
+ldc_market_tables, so both can be copied between code bases unchanged.
 """
 
 import os
@@ -33,6 +35,8 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+
+from . import ldc_market_tables  # noqa: E402
 
 WORKBOOK = "load_duration_curves.xlsx"
 FIG_WIDTH_IN = 140 / 25.4
@@ -246,12 +250,14 @@ def _safe(text):
     return re.sub(r"[^A-Za-z0-9.-]+", "_", str(text)).strip("_")
 
 
-def _write_workbook(path, rows, sheets, chronological, notes):
+def _write_workbook(path, rows, sheets, chronological, notes, market_sheets=()):
     with pd.ExcelWriter(path, engine="openpyxl") as writer:
         pd.DataFrame(rows).to_excel(writer, sheet_name="Summary", index=False)
         for sheet, table in sheets:
             table.to_excel(writer, sheet_name=sheet, index=False)
         chronological.to_excel(writer, sheet_name="Chronological")
+        for sheet, table in market_sheets:
+            table.to_excel(writer, sheet_name=sheet, index=False)
         pd.DataFrame({"Note": notes}).to_excel(writer, sheet_name="Notes", index=False)
         for sheet in writer.sheets.values():
             for column in sheet.columns:
@@ -272,7 +278,8 @@ def _figures(element, voltage_deviation):
 
 def draw_load_duration_curves(net, ts_results, output_folder, v_min, v_max, line_limit=100.0, trafo_limit=100.0,
                               post_ts_root=None, as_timesteps=True, save_png=True, save_pdf=True, save_svg=False,
-                              settings=None):
+                              settings=None, case_root=None, market_result_file=None, alpha_cost=None,
+                              beta_cost=None, draw_figures=True):
     """Draw the duration curves before and after the market and save the Excel data.
 
     net: the pandapower network (element names); ts_results: the pre-market time series of the whole window
@@ -280,8 +287,11 @@ def draw_load_duration_curves(net, ts_results, output_folder, v_min, v_max, line
     detection limits [pu]; line_limit, trafo_limit: overload detection limits [%]; post_ts_root: folder of the
     post-market time series (res_bus, res_line, res_trafo, ...), or None; as_timesteps: False when each window
     is an independent scenario; settings: the YAML block visualization -> load_duration_curves (enabled, elements,
-    before_market, after_market, voltage_deviation), or None for the defaults.  Returns the path of the workbook,
-    or None when nothing is drawn.
+    before_market, after_market, voltage_deviation), or None for the defaults; case_root, market_result_file: the
+    case folder and its final market result workbook, for the market sheets (left out when None); alpha_cost,
+    beta_cost: prices of the not served flexibility [EUR per unit of alpha and beta]; draw_figures: False writes
+    the workbook only (visualization.figures False).  Returns the path of the workbook, or None when nothing is
+    drawn.
     """
     cfg = _settings(settings)
     if not cfg["enabled"] or not (cfg["before_market"] or cfg["after_market"]):
@@ -307,7 +317,8 @@ def draw_load_duration_curves(net, ts_results, output_folder, v_min, v_max, line
             continue
         for figure in _figures(element, cfg["voltage_deviation"]):
             stem = f"LDC_{element['table']}_{element['index']}_{_safe(element['name'])}{figure['suffix']}"
-            _draw(figure, curves, os.path.join(output_folder, stem), step_word, formats)
+            if draw_figures:
+                _draw(figure, curves, os.path.join(output_folder, stem), step_word, formats)
 
             quantity = f"{figure['quantity']} [{figure['unit']}]"
             n = len(element["series"])
@@ -349,7 +360,23 @@ def draw_load_duration_curves(net, ts_results, output_folder, v_min, v_max, line
         "steps keep their pre-market value, because no flexibility is activated in them.",
         "Settings: " + ", ".join(f"{key} = {cfg[key]}" for key in DEFAULTS) + ".",
     ]
+    market = []
+    if case_root:
+        try:
+            pre_frames = {key: ts_results.get(key) for key, *_ in QUANTITIES}
+            post_frames = {key: _read_result(post_ts_root, folder, name)
+                           for key, _, _, _, _, folder, name in QUANTITIES}
+            market, market_notes = ldc_market_tables.market_sheets(
+                case_root, market_result_file, net, pre_frames, post_frames, v_min, v_max, line_limit, trafo_limit,
+                alpha_cost, beta_cost, as_timesteps)
+            notes += market_notes
+        except Exception as exc:
+            print(f"[Load duration curves] Market sheets skipped: {exc}")
+            notes.append(f"Market sheets not written: {exc}")
     path = os.path.join(output_folder, WORKBOOK)
-    _write_workbook(path, rows, sheets, chronological, notes)
-    print(f"[Load duration curves] {len(rows)} figure(s) of {len(elements)} element(s): {path}")
+    _write_workbook(path, rows, sheets, chronological, notes, market)
+    if draw_figures:
+        print(f"[Load duration curves] {len(rows)} figure(s) of {len(elements)} element(s): {path}")
+    else:
+        print(f"[Load duration curves] Figures switched off; workbook of {len(elements)} element(s) only: {path}")
     return path

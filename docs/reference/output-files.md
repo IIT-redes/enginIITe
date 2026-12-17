@@ -26,14 +26,14 @@ data_out/
         ├── ACCorrectionStages/       a copy of every market stage, from the verification
         ├── main_market_results/      the main market as CSV files
         ├── GReports/                 model files, when saving them is enabled
-        └── visualization/            figures, when enabled
+        └── visualization/            figures, when switched on
 ```
 
 The scenario folder also holds the market results workbook, the `Support_<type>.xlsx` files and the files of the verification and the corrective market, described in [Verification and corrective market files](#verification-and-corrective-market-files). The folder shows the **final** market, which is the main market followed by the corrective markets that ran.
 
 ## Where to find what
 
-Next to the scenario folders, the run folder holds `res_ts_net/` with the power flow before the market, `KPI_results_<...>/` with the KPI workbook and its figures, `comparison/technical comparison/` with the scenarios of the study side by side, and `ConsistencyCheck/` with checks across scenarios, which are written when `consistency_checks` is `true`.
+Next to the scenario folders, the run folder holds `res_ts_net/` with the power flow before the market, `KPI_results_<...>/` with the KPI workbook and its figures, `comparison/technical comparison/` with the scenarios of the study side by side, and `ConsistencyCheck/` with checks across scenarios. Each figure folder is written when its switch in the `visualization` section is `true` (see [Configuration](configuration.md#visualization-section)); the switch `figures` turns all of them off.
 
 Inside a scenario folder, use this table to find a result.
 
@@ -72,13 +72,13 @@ The folder `visualization/` holds interactive HTML pages that open in any web br
 
 | Folder | What it shows | Written when |
 |---|---|---|
-| `network_topology/` | The network with its FSPs, and the network before and after the market hour by hour | Always |
-| `network_technical_analytics/` | Voltage and congestion maps, cleared flexibility, storage and not served flexibility, in the folders `voltage_congestion/`, `flexibility_activation/`, `storage_operation/` and `slack_diagnostics/`, and the duration curves in `load_duration_curves/` | Always; `load_duration_curves/` by default only when an element is outside its limits before the market |
-| `showcase/` | State of charge of the batteries, congestion by asset and voltage by bus | Always |
+| `network_topology/` | The network with its FSPs, and the network before and after the market hour by hour | `network_topology` is `true` |
+| `network_technical_analytics/` | Voltage and congestion maps, cleared flexibility, storage and not served flexibility, in the folders `voltage_congestion/`, `flexibility_activation/`, `storage_operation/` and `slack_diagnostics/`, and the duration curves in `load_duration_curves/` | `network_technical_analytics` is `true`; `load_duration_curves/` follows its own block and by default only when an element is outside its limits before the market, with only the workbook when `figures` is `false` |
+| `showcase/` | State of charge of the batteries, congestion by asset and voltage by bus | `showcase` is `true` |
 
-The folder `load_duration_curves/` holds images instead of HTML pages: the load duration curve of each line and transformer, and the voltage duration curve and the voltage deviation duration curve of each bus, each with the curve before and after the market. The workbook `load_duration_curves.xlsx` in the same folder has a summary, the sorted values of each curve with their time steps, and the chronological series. The setting `load_duration_curves` of the configuration chooses the elements and the curves.
+The folder `load_duration_curves/` holds images instead of HTML pages: the load duration curve of each line and transformer, and the voltage duration curve and the voltage deviation duration curve of each bus, each with the curve before and after the market. The workbook `load_duration_curves.xlsx` in the same folder has a summary, the sorted values of each curve with their time steps, and the chronological series. When the market ran, it also has three market sheets for the hours the market studied, each hourly sheet ending with a total row: `Market by hour` (total cost, procurement cost, alpha and beta penalties, available and procured upward and downward flexibility in P, Q and S, congestion, overvoltage and undervoltage before the market and residual after it), `Available flex by type` (available and procured flexibility of loads, generators and storage) and `Market totals` (the totals only, flexibility in MVAh); each procured column stands beside its available column. The setting `load_duration_curves` of the configuration chooses the elements and the curves.
 
-The run folder also has `comparison/technical comparison/`, which sets the scenarios of the study side by side. It is written after every scenario and holds the whole comparison after the last one.
+The run folder also has `comparison/technical comparison/`, which sets the scenarios of the study side by side, when `technical_comparison` is `true`. It is written after every scenario and holds the whole comparison after the last one.
 
 Start from `network_technical_analytics/voltage_congestion/`. It shows the voltage and the loading violations of each hour, before and after the market, so it tells at a glance whether the market removed them. Then look at `flexibility_activation/` to see what was activated.
 

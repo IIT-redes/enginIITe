@@ -514,16 +514,41 @@ debug_save_VPilotBus_FULLH: False
 visualization:
 
     # -----------------------------------------------------------------------------------------------------
-    # 10a. Always produced (no switch)
+    # 10a. Figure switches: one master switch, one switch per output folder
     # -----------------------------------------------------------------------------------------------------
-    # Every case produces, for its final market clearing:
-    #   visualization/network_topology/             interactive base topology and one pre-/post-market
-    #                                                comparison page with a slider over the time steps
-    #   visualization/network_technical_analytics/  voltage and congestion heat maps, cleared flexibility,
-    #                                                storage dashboard, not served flexibility diagnostics
-    #   visualization/showcase/                     storage state of charge, congestion by asset and
-    #                                                voltage by bus
-    #   comparison/technical comparison/            the scenarios of the study side by side
+    # Every figure folder has a switch named after the folder (a space in the folder name becomes '_').
+    # False never draws that folder. A folder switch that is omitted follows figures.
+
+    # Master switch of every figure of the run, also of the figures without a switch of their own.
+    # False: no figure at all (fast runs); the workbook of load_duration_curves is data, not a
+    # figure, so it is still written when load_duration_curves.enabled is True.
+    # True: every folder is drawn unless its own switch is False.
+    # Values: True or False.
+    # Default if omitted: True.
+    figures: True
+
+    # Folder network_topology/: interactive base topology and one pre-/post-market comparison page
+    # with a slider over the time steps.
+    # Values: True or False.
+    # Default if omitted: True (follows figures).
+    network_topology: True
+
+    # Folder network_technical_analytics/: voltage and congestion heat maps, cleared flexibility,
+    # storage dashboard, not served flexibility diagnostics. Its subfolder load_duration_curves/
+    # has its own block (load_duration_curves) below.
+    # Values: True or False.
+    # Default if omitted: True (follows figures).
+    network_technical_analytics: True
+
+    # Folder showcase/: storage state of charge, congestion by asset and voltage by bus.
+    # Values: True or False.
+    # Default if omitted: True (follows figures).
+    showcase: True
+
+    # Folder comparison/technical comparison/ of the run: the scenarios of the study side by side.
+    # Values: True or False.
+    # Default if omitted: True (follows figures).
+    technical_comparison: True
 
     # -----------------------------------------------------------------------------------------------------
     # 10b. Topology pages: presentation
@@ -576,24 +601,29 @@ visualization:
     save_svg: True
 
     # -----------------------------------------------------------------------------------------------------
-    # 10c. Other figure families: one switch per family
+    # 10c. Other figure folders: one switch per folder
     # -----------------------------------------------------------------------------------------------------
 
-    # Network consistency audit and the cross-case KPI consistency check (folder ConsistencyCheck).
+    # Folder comparison/network_consistency_audit/ of the run: network consistency audit.
     # Values: True or False.
-    # Default if omitted: False.
-    consistency_checks: True
+    # Default if omitted: True (follows figures).
+    network_consistency_audit: True
 
-    # KPI figures of the run. The KPI workbook itself is always written.
+    # Folder ConsistencyCheck/ of the run: KPI consistency check across the scenarios.
     # Values: True or False.
-    # Default if omitted: False.
-    kpi_plots: True
+    # Default if omitted: True (follows figures).
+    consistency_check: True
+
+    # KPI figures in KPI_results_<...>/. The KPI workbook itself is always written.
+    # Values: True or False.
+    # Default if omitted: True (follows figures).
+    kpi_results: True
 
     # Folder network_technical_analytics/load_duration_curves/: duration curves before and after the
     # market (loading of lines and transformers; voltage and voltage deviation of buses) and the
-    # workbook load_duration_curves.xlsx with their data. Each key is optional.
+    # workbook load_duration_curves.xlsx with their data and the market sheets. Each key is optional.
     load_duration_curves:
-      # Draw the curves and write the workbook.
+      # Draw the curves and write the workbook (with figures False: the workbook only).
       # Values: True or False. Default if omitted: True.
       enabled: True
       # 'violated': every line, transformer and bus outside its limits before the market in at least
