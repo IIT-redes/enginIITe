@@ -591,7 +591,7 @@ visualization:
 
     # Folder network_technical_analytics/load_duration_curves/: duration curves before and after the
     # market (loading of lines and transformers; voltage and voltage deviation of buses) and the
-    # workbook load_duration_curves.xlsx with their data. Each key is optional.
+    # workbook load_duration_curves.xlsx with their data and the market sheets. Each key is optional.
     load_duration_curves:
       # Draw the curves and write the workbook.
       # Values: True or False. Default if omitted: True.

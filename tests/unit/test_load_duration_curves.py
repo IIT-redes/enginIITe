@@ -1,21 +1,65 @@
 """Unit tests for the load duration curves before and after the market (enginiite.visualization.load_duration_curves)."""
 import contextlib
+import gc
 import io
 import os
 import tempfile
 import unittest
 from pathlib import Path
 
+import pandapower as pp
 import pandas as pd
 
+from enginiite.visualization import ldc_market_tables as tables
 from enginiite.visualization import load_duration_curves as ldc
 
 NET = {'trafo': pd.DataFrame({'name': ['Trafo 0-1', 'Trafo 0-12']}),
        'bus': pd.DataFrame({'name': ['Bus 0', 'Bus 1', 'Bus 2']})}
+HOURS = [18, 19]
 
 
 def series(values):
     return pd.Series(values, index=range(len(values)), dtype=float)
+
+
+def network():
+    net = pp.create_empty_network()
+    hv, lv = pp.create_bus(net, vn_kv=110.0), pp.create_bus(net, vn_kv=20.0)
+    pp.create_transformer_from_parameters(net, hv, lv, sn_mva=25.0, vn_hv_kv=110.0, vn_lv_kv=20.0, vkr_percent=0.4,
+                                          vk_percent=12.0, pfe_kw=14.0, i0_percent=0.07, name='Trafo 0-1')
+    return net
+
+
+def write_offers(path, letter, category, sheets):
+    with pd.ExcelWriter(path) as writer:
+        pd.DataFrame({'res_category': [category]}, index=['%s1' % letter]).to_excel(writer, sheet_name='FSPinfo_' + letter)
+        for name, values in sheets.items():
+            pd.DataFrame([values], index=['%s1' % letter], columns=HOURS).to_excel(writer, sheet_name=name + '_' + letter)
+
+
+def write_case(root):
+    """A market case of two hours: one load (A1) and one generator (B1), Trafo 0-1 at 108 % in hour 18."""
+    inputs = root / 'market_inputs'
+    inputs.mkdir(parents=True)
+    write_offers(inputs / 'FSPA_initT.xlsx', 'A', 'load', {'Winit': [2.0, 2.0], 'WLB_ULim': [1.0, 1.5],
+                                                          'WUB_DLim': [2.5, 2.0]})
+    write_offers(inputs / 'FSPA_initT_ACOP1.xlsx', 'A', 'load', {'Winit': [9.0, 9.0], 'WLB_ULim': [0.0, 0.0],
+                                                                'WUB_DLim': [9.0, 9.0]})
+    write_offers(inputs / 'FSPB_initT.xlsx', 'B', 'sgen', {'Winit': [1.0, 1.0], 'WUB_ULim': [3.0, 3.0],
+                                                          'WLB_DLim': [0.0, 0.5]})
+    pd.DataFrame({'hour': [18, 19], 'provider': ['A1', 'B1'], 'fsp_type': ['A', 'B'], 'product': ['P', 'P'],
+                  'final_net_activation': [0.8, 0.4], 'settled_volume': [0.8, 0.4],
+                  'final_direction': ['upward', 'upward'], 'final_net_settlement_cost_eur': [36.0, 16.0]}
+                 ).to_csv(root / 'FinalNetSettlement.csv', index=False)
+    result = root / 'model_results.xlsx'
+    with pd.ExcelWriter(result) as writer:
+        pd.DataFrame([[0.1, 0.0]], columns=HOURS).to_excel(writer, sheet_name='ABS_beta')
+        pd.DataFrame([[0.0, 0.0]], columns=HOURS).to_excel(writer, sheet_name='ABS_alpha_primo')
+    pre = {'trafo_loading_percent': pd.DataFrame({0: [108.0, 99.0]}, index=HOURS),
+           'bus_vm_pu': pd.DataFrame({0: [1.0, 1.0], 1: [1.06, 0.94]}, index=HOURS)}
+    post = {'trafo_loading_percent': pd.DataFrame({0: [99.0, 99.0]}, index=HOURS),
+            'bus_vm_pu': pd.DataFrame({0: [1.0, 1.0], 1: [1.0, 1.0]}, index=HOURS)}
+    return result, pre, post
 
 
 class DurationTableTests(unittest.TestCase):
@@ -110,6 +154,69 @@ class DrawTests(unittest.TestCase):
     def test_nothing_is_written_when_the_curves_are_switched_off(self):
         self.assertIsNone(self.draw(self.ts, settings={'enabled': False}))
         self.assertFalse((self.root / 'out').exists())
+
+
+class MarketSheetTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(gc.collect)
+        self.root = Path(self._tmp.name)
+        self.result, self.pre, self.post = write_case(self.root)
+
+    def sheets(self):
+        sheets, _ = tables.market_sheets(str(self.root), str(self.result), network(), self.pre, self.post, 0.95, 1.05,
+                                         alpha_cost=100.0, beta_cost=1000.0)
+        return dict(sheets)
+
+    def test_the_offers_of_the_first_market_stage_give_the_available_flexibility(self):
+        available = tables.available_flexibility(str(self.root / 'market_inputs')).set_index(['provider', 'hour'])
+        self.assertEqual(list(available.loc[('A1', 18), ['p_up', 'p_down']]), [1.0, 0.5])
+        self.assertEqual(list(available.loc[('B1', 19), ['p_up', 'p_down']]), [2.0, 0.5])
+        self.assertEqual(sorted(available['type'].unique()), ['Generation', 'Load'])
+
+    def test_the_total_cost_is_the_procurement_cost_plus_the_penalties(self):
+        totals = self.sheets()[tables.SHEET_TOTALS].set_index('Quantity')['Value']
+        self.assertAlmostEqual(totals['Procurement cost'], 52.0)
+        self.assertAlmostEqual(totals['Beta penalty, congestion'], 100.0)
+        self.assertAlmostEqual(totals['Alpha penalty, voltage'], 0.0)
+        self.assertAlmostEqual(totals['Total cost'], 152.0)
+        self.assertAlmostEqual(totals['Available upward flexibility'], 5.5)
+        self.assertAlmostEqual(totals['Procured upward flexibility'], 1.2)
+
+    def test_the_congestion_is_the_loading_above_the_limit_times_the_rating(self):
+        hourly = self.sheets()[tables.SHEET_HOURLY].set_index('Hour')
+        self.assertAlmostEqual(hourly.loc[18, 'Congestion before market [MVAh]'], 2.0)
+        self.assertAlmostEqual(hourly.loc['Total', 'Congestion residual [MVAh]'], 0.0)
+        self.assertAlmostEqual(hourly.loc[18, 'Overvoltage before market [pu h]'], 0.01)
+        self.assertAlmostEqual(hourly.loc[19, 'Undervoltage before market [pu h]'], 0.01)
+
+    def test_the_flexibility_of_each_type_adds_up_to_the_system_flexibility(self):
+        sheets = self.sheets()
+        hourly, by_type = sheets[tables.SHEET_HOURLY], sheets[tables.SHEET_TYPES]
+        for column in ('available upward P [MWh]', 'procured upward P [MWh]'):
+            with self.subTest(column=column):
+                parts = by_type['Load: ' + column] + by_type['Generation: ' + column] + by_type['Storage: ' + column]
+                self.assertEqual(list(parts), list(hourly[column[0].upper() + column[1:]]))
+
+    def test_no_sheet_is_written_without_a_market_result(self):
+        sheets, notes = tables.market_sheets(str(self.root / 'missing'), None, network(), self.pre, self.post, 0.95, 1.05)
+        self.assertEqual(sheets, [])
+        self.assertIn('Market sheets not written', notes[0])
+
+    def test_the_workbook_holds_the_market_sheets_after_the_curves(self):
+        post_root = self.root / 'post' / 'res_trafo'
+        post_root.mkdir(parents=True)
+        self.post['trafo_loading_percent'].to_csv(post_root / 'loading_percent.csv')
+        with contextlib.redirect_stdout(io.StringIO()):
+            path = ldc.draw_load_duration_curves(network(), self.pre, str(self.root / 'out'), 0.95, 1.05,
+                                                 post_ts_root=str(self.root / 'post'), save_pdf=False,
+                                                 case_root=str(self.root), market_result_file=str(self.result),
+                                                 alpha_cost=100.0, beta_cost=1000.0)
+        with pd.ExcelFile(path) as book:
+            names = book.sheet_names
+        self.assertEqual(names, ['Summary', 'trafo 0', 'bus 1', 'bus 1 deviation', 'Chronological',
+                                 tables.SHEET_HOURLY, tables.SHEET_TYPES, tables.SHEET_TOTALS, 'Notes'])
 
 
 if __name__ == '__main__':

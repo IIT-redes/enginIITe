@@ -184,7 +184,11 @@ def case_figures(cfg_file, file_cfg_name, path_dict, params_dict, net, ts_result
                     save_png=viz_cfg.get('save_png', True),
                     save_pdf=viz_cfg.get('save_pdf', True),
                     save_svg=viz_cfg.get('save_svg', False),
-                    settings=viz_cfg.get('load_duration_curves'))
+                    settings=viz_cfg.get('load_duration_curves'),
+                    case_root=output_root,
+                    market_result_file=market_result_file,
+                    alpha_cost=params_dict.get('alpha_cost'),
+                    beta_cost=params_dict.get('beta_cost'))
         except Exception as exc:
             print(f"[Load duration curves] Skipped: {exc}")
 
