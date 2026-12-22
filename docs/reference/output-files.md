@@ -20,6 +20,7 @@ The scenario name appears in the file names, so avoid underscores inside `net_fo
 data_out/
 └── <net_folder>_<ModelTAG>_<StorageTag>_<simulation_tag>/
     ├── res_ts_net/                   baseline time series, before any market
+    │   └── without_oltc_regulation/  the same power flow without tap regulation (with oltc only)
     ├── KPI_results_<...>/            the KPI workbooks
     └── <scenario name>/              one folder per scenario
         ├── FullTS_postMKT/           time series after the final market
@@ -48,6 +49,7 @@ Inside a scenario folder, use this table to find a result.
 | What each FSP delivered and what it is paid | `FinalNetSettlement.csv` |
 | The log of the Gurobi solver | `GReports/` |
 | The figures of the scenario | `visualization/` |
+| The tap position of every hour and the violations the on-load tap changer removed, left or added | `OLTC_Operation.xlsx` (with `oltc` only) |
 
 ### Names of the sheets
 
@@ -73,7 +75,7 @@ The folder `visualization/` holds interactive HTML pages that open in any web br
 | Folder | What it shows | Written when |
 |---|---|---|
 | `network_topology/` | The network with its FSPs, and the network before and after the market hour by hour | `network_topology` is `true` |
-| `network_technical_analytics/` | Voltage and congestion maps, cleared flexibility, storage and not served flexibility, in the folders `voltage_congestion/`, `flexibility_activation/`, `storage_operation/` and `slack_diagnostics/`, and the duration curves in `load_duration_curves/` | `network_technical_analytics` is `true`; `load_duration_curves/` follows its own block and by default only when an element is outside its limits before the market, with only the workbook when `figures` is `false` |
+| `network_technical_analytics/` | Voltage and congestion maps, cleared flexibility, storage and not served flexibility, in the folders `voltage_congestion/`, `flexibility_activation/`, `storage_operation/` and `slack_diagnostics/`, the duration curves in `load_duration_curves/`, and with `oltc` the tap and voltage figure of each transformer in `oltc/` | `network_technical_analytics` is `true`; `load_duration_curves/` follows its own block and by default only when an element is outside its limits before the market, with only the workbook when `figures` is `false` |
 | `showcase/` | State of charge of the batteries, congestion by asset and voltage by bus | `showcase` is `true` |
 
 The folder `load_duration_curves/` holds images instead of HTML pages: the load duration curve of each line and transformer, and the voltage duration curve and the voltage deviation duration curve of each bus, each with the curve before and after the market. The workbook `load_duration_curves.xlsx` in the same folder has a summary, the sorted values of each curve with their time steps, and the chronological series. When the market ran, it also has three market sheets for the hours the market studied, each hourly sheet ending with a total row: `Market by hour` (total cost, procurement cost, alpha and beta penalties, available and procured upward and downward flexibility in P, Q and S, congestion, overvoltage and undervoltage before the market and residual after it), `Available flex by type` (available and procured flexibility of loads, generators and storage) and `Market totals` (the totals only, flexibility in MVAh); each procured column stands beside its available column. The setting `load_duration_curves` of the configuration chooses the elements and the curves.
@@ -87,6 +89,24 @@ Start from `network_technical_analytics/voltage_congestion/`. It shows the volta
 `res_ts_net/` and `FullTS_postMKT/` hold the result of the power flow for every hour in the format set by `ts_output_file_type`. They are organized in one sub-folder per element type (`res_bus`, `res_line`, `res_load`, ...), with one file per result variable such as `vm_pu` or `loading_percent`. Rows are hours and columns are elements.
 
 The baseline covers the whole simulation window. The post-market series covers only the studied hours.
+
+With `oltc` both series also hold `trafo/tap_pos` (tap position of every transformer and hour), and `res_ts_net/without_oltc_regulation/` holds the baseline without tap regulation, used only for the comparison in `OLTC_Operation.xlsx`. With `run_market: false` each scenario folder holds a copy of the baseline in `res_ts_net/` instead of the market files.
+
+## OLTC workbook
+
+`OLTC_Operation.xlsx` is written in every scenario folder when `oltc.enabled` is `true`, before the hours to study are chosen, so it is also written when the on-load tap changer removes every violation and the run stops there.
+
+| Sheet | Content |
+|---|---|
+| `Tap summary` | Per transformer: controlled bus, control, initial and network-file tap, tap range, lowest and highest tap used, tap operations, time steps with operations and at the tap limits. |
+| `Criticality totals` | Undervoltage, overvoltage and overload of lines and transformers: cells with and without tap regulation, resolved, residual and new cells, and the summed excess beyond the limit. |
+| `Tap by time step` | Tap at the start and at the end of each time step, operations, controlled-bus voltage without regulation, before and after the control action, and the reason the controller stopped. |
+| `Parallel transformers` | Per group of parallel OLTC transformers (same high-voltage and same low-voltage busbar): busbars, handling (one controller with equal taps, or separate controllers with `parallel_transformers: warn`), settings that differ, time steps with different taps and the largest tap difference. |
+| `Criticalities by time step` | The same counts per time step. |
+| `Criticality cells` | Every element and time step outside its limit, with the value without and with tap regulation and its status. |
+| `Settings`, `Notes` | The settings used and the definitions of the terms. |
+
+The reference is the same power flow with the transformers at their initial tap (`rule_based`) or at the tap of the network file (`fixed`).
 
 ## Detection tables
 

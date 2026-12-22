@@ -112,6 +112,25 @@ def _set_ext_grid_vm(_pp_net, _ext_vm, _h):
         _pp_net.ext_grid.vm_pu = list(_ext_vm[_h].reindex(_pp_net.ext_grid.index))
 
 
+def _trafo_tap_by_hour(_ts_res):
+    """
+    Tap position of every two-winding transformer per hour, as logged by a time series with an on-load tap changer
+    (enginiite/network/oltc.py; key trafo_tap_pos).  Returns a DataFrame (rows = transformer index, columns =
+    hours), or 0 when the run has no OLTC, in which case the network-file taps are kept.
+    """
+    if 'trafo_tap_pos' not in _ts_res:
+        return 0
+    return _ts_res['trafo_tap_pos'].T
+
+
+def _set_trafo_tap(_pp_net, _taps, _h):
+    """Apply hour _h of _trafo_tap_by_hour(); the tap stays fixed while the matrices of the hour are built."""
+    if isinstance(_taps, pd.DataFrame) and _h in _taps.columns:
+        for _t, _tap in _taps[_h].items():
+            if int(_t) in _pp_net.trafo.index and pd.notna(_tap):
+                _pp_net.trafo.at[int(_t), 'tap_pos'] = _tap
+
+
 def _signed_voltage_sensitivity(_base_vm_pu, _perturbed_vm_pu, _delta):
     """Calculate signed voltage-magnitude sensitivity for a nonzero perturbation."""
     if abs(float(_delta)) <= 1e-15:
@@ -509,6 +528,8 @@ def calc_sens_factors_cm(_net, _fsp_file, _fsp_bus, _ts_res, _cm_branch, _cm_tra
         storage_q = 0
     # Supply voltage of the external grid per hour.
     ext_vm = _ext_grid_vm_by_hour(_ts_res, _net)
+    # OLTC tap position per hour (0 without OLTC).
+    trafo_tap = _trafo_tap_by_hour(_ts_res)
 
     _my_net = _check_element_names(_net)
     _ptdf, _qtdf, _dsdp, _dsdq = 0, 0, 0, 0
@@ -525,6 +546,8 @@ def calc_sens_factors_cm(_net, _fsp_file, _fsp_bus, _ts_res, _cm_branch, _cm_tra
         _hour_cache = {}
         _op_sig = _hour_signature(h, load_p, load_q, sgen_p, sgen_q, gen_p, gen_q, storage_p, storage_q,
                                  ext_vm)  # + supply voltage
+        if isinstance(trafo_tap, pd.DataFrame):
+            _op_sig = _inputs_signature(_op_sig, _hour_signature(h, trafo_tap))  # + OLTC tap position
 
         for _fsp_type in _fsp_file.keys():
             if _fsp_file[_fsp_type] != 0:
@@ -563,8 +586,9 @@ def calc_sens_factors_cm(_net, _fsp_file, _fsp_bus, _ts_res, _cm_branch, _cm_tra
                     if not _empty_ppnet.storage.empty:
                         _empty_ppnet.storage.p_mw = list(storage_p[h])
                         _empty_ppnet.storage.q_mvar = list(storage_q[h])
-                    # Supply voltage of this hour.
+                    # Supply voltage and OLTC tap positions of this hour.
                     _set_ext_grid_vm(_empty_ppnet, ext_vm, h)
+                    _set_trafo_tap(_empty_ppnet, trafo_tap, h)
 
                     # _cache shares the bus perturbations of this hour.
                     _ptdf, _qtdf, _dsdp, _dsdq = sens_factors_cm(_empty_ppnet, _fsp_bus[_fsp_type], _cm_branch, _cm_trafo,
@@ -718,6 +742,8 @@ def calc_sens_factors_vc(_net, _fsp_file, _fsp_bus, _ts_res, _pilot_bus, _hours,
         storage_q = 0
     # Supply voltage of the external grid per hour.
     ext_vm = _ext_grid_vm_by_hour(_ts_res, _net)
+    # OLTC tap position per hour (0 without OLTC).
+    trafo_tap = _trafo_tap_by_hour(_ts_res)
 
     # Signature of the network physics, part
     # of every matrix signature (see _should_recalculate_cache).
@@ -730,6 +756,8 @@ def calc_sens_factors_vc(_net, _fsp_file, _fsp_bus, _ts_res, _pilot_bus, _hours,
         # signatures of the pilot self-pair and of each provider class's matrix.
         _op_sig = _hour_signature(h, load_p, load_q, sgen_p, sgen_q, gen_p, gen_q, storage_p, storage_q,
                                  ext_vm)  # + supply voltage
+        if isinstance(trafo_tap, pd.DataFrame):
+            _op_sig = _inputs_signature(_op_sig, _hour_signature(h, trafo_tap))  # + OLTC tap position
         _sig_self = _inputs_signature('VCii', _net_sig, _op_sig, list(_pilot_bus), _dp, _dq)
 
         _list_hvm_fsp_p = ['HVMPii', 'h' + t_th, _sim_tag]
@@ -778,8 +806,9 @@ def calc_sens_factors_vc(_net, _fsp_file, _fsp_bus, _ts_res, _pilot_bus, _hours,
         if not _empty_ppnet.storage.empty:
             _empty_ppnet.storage.p_mw = list(storage_p[h])
             _empty_ppnet.storage.q_mvar = list(storage_q[h])
-        # Supply voltage of this hour.
+        # Supply voltage and OLTC tap positions of this hour.
         _set_ext_grid_vm(_empty_ppnet, ext_vm, h)
+        _set_trafo_tap(_empty_ppnet, trafo_tap, h)
 
         if need_self_pair or need_diagnostics:
             # _cache shares the bus perturbations of this hour.

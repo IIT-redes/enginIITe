@@ -103,6 +103,12 @@ def run_pf_timeseries(_pp_net, _dict_profiles, _time_steps, _out_root, _out_file
                 ConstControl(_pp_net, element='ext_grid', variable='vm_pu', data_source=ds,
                              element_index=_elements_idx, profile_name=_dict_profiles[_k].columns, recycle=False)
                 continue
+            # A 'trafo_tap...' profile holds the tap position of every OLTC transformer per time step (columns =
+            # transformer index; enginiite/network/oltc.py, tap_profile).  It must not reach the p/q branch below.
+            if _k.startswith('trafo_tap'):
+                ConstControl(_pp_net, element='trafo', variable='tap_pos', data_source=ds,
+                             element_index=_elements_idx, profile_name=_dict_profiles[_k].columns, recycle=False)
+                continue
 
             # Identify the power (Active/Reactive)
             if 'p' == _k.split('_')[-1]:

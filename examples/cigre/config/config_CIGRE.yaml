@@ -83,6 +83,16 @@ VLTAG: ['VL01']
 # The DSO procures flexibility from the FSPs of the FSP files (section 3). Bid depth and battery size
 # determine the volume each FSP offers.
 
+# True runs the full study: flexibility needs, sensitivity matrices, market clearing, post-clearing AC
+# power-flow validation, corrective iterations, figures and KPIs. False runs the network only: the
+# pre-market power flow (with the OLTC of section 3 when oltc.enabled is True), the flexibility needs,
+# the OLTC record and the load duration curves of every case folder; no sensitivity matrix, market,
+# AC validation or KPI is computed. ProductTAG and FspTAG then only name the case folders, which all
+# hold the same network result.
+# Values: True or False.
+# Default if omitted: True.
+run_market: True
+
 # Bid depth: how much of its flexibility each FSP offers. F0k multiplies the up and down fractions of
 # the FSP file (columns Pup, Pdown, Qup, Qdown) by k, so F01, F02 and F03 offer 1, 2 and 3 times that
 # fraction. Each bid depth is a separate case.
@@ -205,6 +215,136 @@ network:
     # Values: a mapping, or null when only the built-in models are used.
     # Required (write null when it is not used).
     fsp_models: null
+
+# On-load tap changer (OLTC) of two-winding transformers. With enabled False the run is the run of the
+# platform without OLTC: every transformer keeps the tap position of the network file. With enabled True
+# the listed transformers get an OLTC: its tap position is set at every time step of the pre-market power
+# flow and then held fixed in the sensitivity matrices of that time step and in every post-clearing AC
+# power-flow validation, so the market clears on the operating point after the OLTC action. The OLTC
+# does not act again after the market. Every case folder gets OLTC_Operation.xlsx (tap position and
+# operations per time step, time at the tap limits, and the network criticalities the OLTC resolves,
+# leaves or introduces, compared with the same power flow without regulation) and the figure in
+# visualization/network_technical_analytics/oltc/.
+# Values: the mapping below.
+# Default if omitted: no OLTC (as enabled False).
+oltc:
+
+    # Master switch of the OLTC.
+    # Values: True or False.
+    # Default if omitted: False.
+    enabled: False
+
+    # Two-winding transformers with an OLTC, by name or index in the trafo sheet of the network file.
+    # Each needs tap_side ('hv' or 'lv') and tap_neutral in the network file.
+    # Values: list of names or indices.
+    # Required when enabled is True.
+    # Several transformers: list them all here. initial_tap, tap_min, tap_max, tap_step_percent and
+    # controlled_bus then take one value for every listed transformer, or a mapping transformer name ->
+    # value (every name of a mapping must be listed here); vm_set_pu, deadband_pu and
+    # max_tap_operations_per_step hold for all of them. Parallel transformers: see parallel_transformers.
+    # Tip: Trafo 0-1 supplies feeder 1 (buses 1-11); Trafo 0-12 supplies feeder 2.
+    # Examples:
+    #   transformers: ['Trafo 0-1']  -> one transformer, by name
+    #   transformers: [0]            -> the same transformer, by index
+    #   transformers: ['Trafo 0-1', 'Trafo 0-12']
+    #                                -> two transformers, each with its own controller
+    transformers: ['Trafo 0-1']
+
+    # 'rule_based': a conventional voltage controller. At every time step it starts from the tap position
+    # the previous time step ended with (consecutive time steps; with independent scenarios every
+    # scenario starts from initial_tap) and moves the tap one position at a time while the voltage of the
+    # controlled bus is outside vm_set_pu +/- deadband_pu / 2. It stops when the voltage is inside the
+    # deadband, the tap is at tap_min or tap_max, max_tap_operations_per_step is reached, or the next
+    # move would reverse a move of the same time step. 'fixed': the tap stays at initial_tap in every
+    # time step (to compare tap positions under identical demand and generation).
+    # Values: 'rule_based' or 'fixed'.
+    # Default if omitted: 'rule_based'.
+    # Examples:
+    #   control: 'rule_based'  -> the controller moves the tap at every time step
+    #   control: 'fixed'       -> with initial_tap: -2, the tap is -2 at every time step
+    control: 'rule_based'
+
+    # Tap position at the first time step.
+    # Values: null (tap_pos of the network file), one whole number for every listed transformer, or a
+    # mapping transformer name -> whole number.
+    # Default if omitted: null.
+    # Examples:
+    #   initial_tap: null  -> tap_pos of the network file (here 0)
+    #   initial_tap: -1    -> every listed transformer starts at -1
+    #   initial_tap: {'Trafo 0-1': -1, 'Trafo 0-12': 0}
+    #                      -> one value per transformer
+    initial_tap: null
+
+    # Lowest and highest tap position, and the voltage change of one tap position in % of the rated
+    # voltage of the tap side.
+    # Values: null (tap_min, tap_max and tap_step_percent of the network file), one value for every
+    # listed transformer, or a mapping transformer name -> value.
+    # Default if omitted: null.
+    # Tip: the CIGRE transformers have tap_min -10, tap_max 10 and 1.5 % per tap position.
+    # Examples:
+    #   tap_min: -5 and tap_max: 5  -> a narrower range for every listed transformer
+    #   tap_step_percent: {'Trafo 0-1': 1.25}
+    #                               -> another step for this transformer, the others from the file
+    tap_min: null
+    tap_max: null
+    tap_step_percent: null
+
+    # Bus whose voltage the controller holds.
+    # Values: null (the low-voltage bus of the transformer), a bus name or index, or a mapping
+    # transformer name -> bus (null in a mapping: the low-voltage bus of that transformer).
+    # Default if omitted: null.
+    # The bus must be supplied by its transformer: the low-voltage bus or a bus of its feeder (also behind
+    # further transformers). Another bus stops the run, because the tap hardly moves its voltage.
+    # Examples:
+    #   controlled_bus: null     -> the low-voltage bus of the transformer (here bus 1, 'Bus 1')
+    #   controlled_bus: 7        -> bus index 7, further along the feeder of 'Trafo 0-1'
+    #   controlled_bus: 'Bus 7'  -> the same bus by name (text in quotes is read as a name)
+    #   controlled_bus: {'Trafo 0-1': 7, 'Trafo 0-12': null}
+    #                            -> 'Trafo 0-1' holds bus 7 of its feeder (buses 1-11), 'Trafo 0-12' its
+    #                               low-voltage bus 12
+    #   controlled_bus: {'Trafo 0-1': null, 'Trafo 0-12': 7}
+    #                            -> refused: bus 7 is not supplied by 'Trafo 0-12' (its feeder: buses 12-14)
+    controlled_bus: null
+
+    # Voltage set-point of the controlled bus.
+    # Values: pu, between 0.85 and 1.15.
+    # Default if omitted: 1.0.
+    # Examples:
+    #   vm_set_pu: 1.0   -> holds the controlled bus at 1.0 pu
+    #   vm_set_pu: 1.02  -> holds it slightly high, to keep the end of a loaded feeder above its limit
+    vm_set_pu: 1.0
+
+    # Deadband of the controller, total width: the tap moves only while the voltage is more than
+    # deadband_pu / 2 away from vm_set_pu.
+    # Values: pu, above 0 and below 0.2.
+    # Default if omitted: 0.03.
+    # Tip: keep it wider than the voltage change of one tap position (about tap_step_percent / 100 pu);
+    # otherwise the voltage jumps across the deadband and the run warns.
+    # Examples:
+    #   deadband_pu: 0.03 with vm_set_pu 1.0  -> the tap moves only outside 0.985-1.015 pu
+    #   deadband_pu: 0.02 with vm_set_pu 1.02
+    #                                         -> the tap moves only outside 1.01-1.03 pu
+    deadband_pu: 0.03
+
+    # Most tap operations (moves of one position) in one time step.
+    # Values: null (no limit other than the tap range) or a whole number >= 1.
+    # Default if omitted: null.
+    # Examples:
+    #   max_tap_operations_per_step: null  -> no limit other than the tap range
+    #   max_tap_operations_per_step: 1     -> at most one move per time step (a slow tap changer)
+    max_tap_operations_per_step: null
+
+    # Parallel transformers (same high-voltage and same low-voltage busbar, bus couplers closed) must keep
+    # equal taps: different taps drive a circulating current between them. Parallel transformers listed
+    # with the same tap settings and controlled bus share one controller and always have the same tap.
+    # 'error': stop the run before the power flow when parallel transformers could get different taps
+    # (one of them not listed, or a different initial tap, tap range, step, tap side or controlled bus).
+    # 'warn': print a warning and give each listed transformer its own controller (the taps may differ,
+    # to study the circulating current).
+    # Values: 'error' or 'warn'.
+    # Default if omitted: 'error'.
+    # In this network file no two transformers are parallel, so this check never acts.
+    parallel_transformers: 'error'
 
 # =========================================================================================================
 # 4. SIMULATION WINDOW AND SNAPSHOTS

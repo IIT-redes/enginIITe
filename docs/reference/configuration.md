@@ -16,6 +16,7 @@ Keys marked **required** are read directly, so a missing key stops the run with 
 | `VLTAG` | required | list of `VL01` to `VL06` | Voltage band. Each entry runs as a separate scenario. See [Voltage bands](#voltage-bands). |
 | `FspTAG` | required | list of `F01`, `F02`, ... | Bid coefficient. `F0k` multiplies the activation shares of the FSP table by `k`. Each entry runs as a separate scenario. |
 | `StorageTag` | required | `''`, `SK01`, `SK02`, ... | Multiplier of the battery rating. `SKnn` multiplies by `nn`. An empty value gives a rating of zero, which makes battery FSPs unusable. |
+| `run_market` | optional | `true` or `false` | Default `true`, the full study. `false` runs the network only: the power flow before the market (with the on-load tap changer when `oltc.enabled` is `true`), the flexibility needs, the OLTC workbook and the load duration curves of every scenario folder. No sensitivity table, market, verification or KPI is computed, and `ProductTAG` and `FspTAG` then only name the scenario folders, which all hold the same network result. See [On-load tap changer](#on-load-tap-changer). |
 
 The number of scenarios is the product of the lengths of `ProductTAG`, `VLTAG` and `FspTAG`. The market runs once per scenario.
 
@@ -82,6 +83,55 @@ Under `network.fsp`.
 | `fsp_input_filename` | required | Maps each product (`P`, `Q`, `PQ`) to its FSP file in `fsp_files/`. Every product in `ProductTAG` needs an entry. |
 | `fsp_sheetname` | required | Sheet that holds the FSP table. Ignored for `.csv` files. |
 | `fsp_additional_filename` | required | Extra parameter file per FSP type. The types of this version do not use it, so give `null`. |
+
+## On-load tap changer
+
+The optional block `oltc` gives two-winding transformers an on-load tap changer (OLTC). Without the block, or with `enabled: false`, every transformer keeps the tap position of the network file, as in earlier versions.
+
+With `enabled: true` the tap position of every listed transformer is set at every time step of the power flow before the market. It is then held fixed in the sensitivity tables of that time step and in every power flow after the market, so the market clears on the operating point after the OLTC action. The OLTC does not act again after the market. Every scenario folder gets `OLTC_Operation.xlsx` (see [Output files](output-files.md#oltc-workbook)).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Master switch of the block. |
+| `transformers` | none | List of two-winding transformers, by name or index of the `trafo` sheet. Each needs `tap_side` (`hv` or `lv`) and `tap_neutral` in the network file. Required when `enabled` is `true`. With several transformers, `initial_tap`, `tap_min`, `tap_max`, `tap_step_percent` and `controlled_bus` take one value for all or a mapping from transformer name to value; every name of a mapping must be listed here. |
+| `control` | `rule_based` | `rule_based`: a conventional voltage controller. At every time step it starts from the tap the previous time step ended with (independent snapshots start from `initial_tap`) and moves the tap one position at a time while the voltage of the controlled bus is outside `vm_set_pu` ± `deadband_pu`/2. It stops inside the deadband, at `tap_min` or `tap_max`, at `max_tap_operations_per_step`, or when the next move would reverse a move of the same time step. `fixed`: the tap stays at `initial_tap` at every time step, to compare tap positions under the same demand and generation. |
+| `initial_tap` | tap of the network file | Tap position at the first time step. One value for every listed transformer, or a mapping from transformer name to value. |
+| `tap_min`, `tap_max`, `tap_step_percent` | network file | Lowest and highest tap position and the voltage change of one position, in % of the rated voltage of the tap side. Same forms as `initial_tap`. |
+| `controlled_bus` | low-voltage bus of the transformer | Bus whose voltage the controller holds, by name or index; a mapping from transformer name to bus gives one bus per transformer (`null` in a mapping: the low-voltage bus of that transformer). A bus further along the feeder makes the controller follow the voltage there. The bus must be supplied by its transformer (its low-voltage bus or a bus of its feeder, also behind further transformers); another bus stops the run. |
+| `vm_set_pu` | `1.0` | Voltage set-point of the controlled bus, between 0.85 and 1.15 pu. |
+| `deadband_pu` | `0.03` | Total width of the deadband, above 0 and below 0.2 pu. Keep it wider than the voltage change of one tap position (about `tap_step_percent`/100 pu); otherwise the voltage jumps across the deadband and the run warns. |
+| `max_tap_operations_per_step` | `null` | Most tap moves in one time step; `null` leaves only the tap range as limit. |
+| `parallel_transformers` | `error` | Parallel transformers (same high-voltage and same low-voltage busbar, bus couplers closed) must keep equal taps; different taps drive a circulating current between them. Parallel transformers listed with the same tap settings and controlled busbar share one controller and always have the same tap. `error`: stop before the power flow when parallel transformers could get different taps (one of them not listed, or a different initial tap, tap range, step, tap side or controlled busbar). `warn`: print a warning and control each listed transformer separately, to study the circulating current. |
+
+Examples on the CIGRE2 network (transformers `Trafo 0-1` and `Trafo 0-12`; the shipped configurations list the same forms for their own network):
+
+| Setting | Effect |
+|---|---|
+| `transformers: ['Trafo 0-1']` | One transformer, by name. |
+| `transformers: [0]` | The same transformer, by index of the `trafo` sheet. |
+| `initial_tap: -1` | Every listed transformer starts at tap -1. |
+| `initial_tap: {'Trafo 0-1': -1, 'Trafo 0-12': 0}` | One start tap per transformer. |
+| `controlled_bus: null` | The low-voltage bus of the transformer (bus 1, `Bus 1`). |
+| `controlled_bus: 7` | Bus index 7, further along the feeder of `Trafo 0-1`. A number without quotes is an index. |
+| `controlled_bus: 'Bus 7'` | The same bus by name. Text in quotes is a name, so `'7'` is refused unless a bus is called `7`. |
+| `controlled_bus: {'Trafo 0-1': 7, 'Trafo 0-12': 'Bus 12'}` | One bus per transformer. |
+| `controlled_bus: {'Trafo 0-1': 7, 'Trafo 0-12': null}` | `Trafo 0-1` holds bus 7 of its feeder (buses 1-11), `Trafo 0-12` its low-voltage bus 12. |
+| `controlled_bus: {'Trafo 0-1': null, 'Trafo 0-12': 7}` | Refused: bus 7 is not supplied by `Trafo 0-12` (its feeder: buses 12-14). |
+| `vm_set_pu: 1.02`, `deadband_pu: 0.02` | The controller holds the bus between 1.01 and 1.03 pu. |
+| `max_tap_operations_per_step: 1` | At most one tap move per time step. |
+
+In the SB72 example `SB_TRAFO_000` and `SB_TRAFO_001` are parallel (busbars `SB_BUS_000/SB_BUS_001` and `SB_BUS_002/SB_BUS_003/SB_BUS_004`): `transformers: ['SB_TRAFO_000', 'SB_TRAFO_001']` gives one controller and equal taps, `transformers: ['SB_TRAFO_000']` is refused unless `parallel_transformers: 'warn'`. With taps -2 and 0 the pair loads 63 % and 48 % at the same demand (a circulating current); with -2 and -2 both load 54 %.
+
+The two keys `run_market` and `oltc.enabled` give four runs:
+
+| Tap regulation | Market | `oltc.enabled` | `oltc.control` | `run_market` |
+|---|---|---|---|---|
+| no, taps of the network file | no | `false` | | `false` |
+| yes | no | `true` | `rule_based` | `false` |
+| no, taps of the network file | yes | `false` | | `true` |
+| yes, then the market | yes | `true` | `rule_based` | `true` |
+
+Give each run its own `simulation_tag`, otherwise a run writes over the folders of the previous one. Rebuild the sensitivity tables (`force_HVM` and `force_HCM`) when the taps change; the tables of an hour are stored with its tap position, so a table built with another tap is not reused.
 
 ## Market behaviour
 

@@ -12,6 +12,7 @@ import enginiite.kpis.eval_kpis as kpi_fcn
 import enginiite.network.flex_eval as feval
 import enginiite.network.ac_market_validation as ac_validation
 import enginiite.network.run_network as rnet
+import enginiite.network.oltc as oltc
 import enginiite.market.run_flex_market as flx_mrk
 import enginiite.network.sensitivity_factors as calc_sens
 # every figure of a run is drawn by one module
@@ -101,6 +102,18 @@ def run(file_cfg_name, output=None):
 
     # Load Pandapower Network
     net = io_file.import_network(cfg_file['network'])
+    # On-load tap changer (YAML section 3, oltc) and network-only runs (section 2, run_market).  Without an
+    # enabled oltc block every transformer keeps the tap of the network file, as before.  The OLTC data are
+    # written into the network here, before any copy of it is made (enginiite/network/oltc.py).
+    oltc_settings = oltc.read_settings(cfg_file, net)
+    run_market = oltc.run_market(cfg_file)
+    if oltc_settings is not None:
+        oltc.prepare_network(net, oltc_settings)
+        print('OLTC: {c} control of {t}.'.format(c=oltc_settings.control,
+                                                  t=', '.join(oltc_settings.name.values())))
+    if not run_market:
+        print('Network-only run (run_market False): power flow, flexibility needs and load duration curves; '
+              'no sensitivity matrix, market, AC validation or KPI.')
     net_post_pre = cp.deepcopy(net)
 
     # Import Network Profiles
@@ -117,11 +130,30 @@ def run(file_cfg_name, output=None):
 
     # Run Timeseries Power Flow
     force_ts = params_dict['force_ts']
+    ts_outputs = dict(res_bus=['vm_pu'], res_line=['loading_percent'], res_load=['p_mw', 'q_mvar'],
+                      res_sgen=['p_mw', 'q_mvar'], res_storage=['p_mw', 'q_mvar'], res_trafo=['loading_percent'],
+                      res_trafo3w=['loading_percent'])
+    oltc_controllers = []
+    if oltc_settings is not None:
+        # The tap position of every time step is logged (trafo_tap_pos) and held fixed afterwards.
+        ts_outputs['trafo'] = ['tap_pos']
+        if not force_ts:
+            print('OLTC: timeseries_force_1st_calculation False is overruled; the OLTC needs a fresh power flow.')
+            force_ts = True
+        oltc_controllers = oltc.attach_controllers(net, oltc_settings, carry=params_dict['window_as_timesteps'])
     ts_results = rnet.run_pf_timeseries(_pp_net=net, _dict_profiles=dict_profiles_s01, _time_steps=params_dict['timestep'],
                                         _out_root=path_dict['ts_out_root'], _out_filetype=params_dict['ts_output_file_type'],
-                                        _all_steps=True, _force_ts=force_ts, res_bus=['vm_pu'], res_line=['loading_percent'],
-                                        res_load=['p_mw', 'q_mvar'], res_sgen=['p_mw', 'q_mvar'], res_storage=['p_mw', 'q_mvar'],
-                                        res_trafo=['loading_percent'], res_trafo3w=['loading_percent'])
+                                        _all_steps=True, _force_ts=force_ts, **ts_outputs)
+    oltc_records = oltc_reference = None
+    if oltc_settings is not None:
+        oltc_records = oltc.collect_records(oltc_controllers, oltc_settings, ts_results)
+        # The network keeps its initial taps; each time step reads its own tap from ts_results.
+        oltc.set_taps(net, oltc_settings.initial)
+        # The same power flow without OLTC regulation, for the criticalities resolved, residual and new.
+        oltc_reference = oltc.reference_time_series(
+            net_post_pre, dict_profiles_s01, oltc_settings, params_dict['timestep'],
+            os.path.join(path_dict['ts_out_root'], oltc.REFERENCE_FOLDER), params_dict['ts_output_file_type'],
+            ts_outputs)
 
     for prod in cfg_file['ProductTAG']:
         for vl in cfg_file['VLTAG']:
@@ -168,6 +200,24 @@ def run(file_cfg_name, output=None):
                                                      _tlimit=params_dict['trafo_overload_limit'], _di_tol_opt=params_dict['di_tol_opt'],
                                                      _full_net=params_dict['full_net'], _folders=[output_root, input_root],
                                                      _filenames=['total_cm_PreMKT', 'CMHoursToStudy'])
+
+                # OLTC record of this case (OLTC_Operation.xlsx) and its figure; written before the hours to
+                # study, because a run whose OLTC removes every criticality stops there.
+                if oltc_settings is not None:
+                    _, oltc_taps = oltc.write_record(
+                        output_root, oltc_settings, oltc_records, net, ts_results, oltc_reference, v_min, v_max,
+                        params_dict['line_overload_limit'], params_dict['trafo_overload_limit'],
+                        params_dict['window_as_timesteps'])
+                    viz.oltc_figures(cfg_file, params_dict, output_root, oltc_settings, oltc_taps)
+
+                # Network-only run (run_market False): the case folder
+                # keeps the pre-market power flow, the flexibility needs above and the load duration curves.
+                if not run_market:
+                    if os.path.isdir(path_dict['ts_out_root']):
+                        ac_validation.sync_tree(path_dict['ts_out_root'], os.path.join(output_root, 'res_ts_net'))
+                    viz.network_only_figures(cfg_file, params_dict, net, ts_results, output_root, v_min, v_max)
+                    print(f'Network-only case written: {output_root}')
+                    continue
 
                 # Define hours to study
                 HoursToStudy = feval.get_sim_hours(_model=cfg_file['ModelTAG'], _timesteps=params_dict['timestep'],
@@ -317,15 +367,19 @@ def run(file_cfg_name, output=None):
                     # supply voltage of its time step.
                     if ext_grid_profile is not None:
                         dict_profiles_postmkt['ext_grid_vm'] = ext_grid_profile.loc[HoursToStudy]
+                    post_outputs = dict(res_bus=['vm_pu', 'p_mw'], res_line=['loading_percent'],
+                                        res_load=['p_mw', 'q_mvar'], res_sgen=['p_mw', 'q_mvar'],
+                                        res_storage=['p_mw', 'q_mvar'], res_trafo=['loading_percent'],
+                                        res_trafo3w=['loading_percent'])
+                    if oltc_settings is not None:
+                        # The OLTC does not act after the market: every time step keeps its pre-market tap.
+                        dict_profiles_postmkt['trafo_tap'] = oltc.tap_profile(ts_results, oltc_settings, HoursToStudy)
+                        post_outputs['trafo'] = ['tap_pos']
 
                     ts_results_post = rnet.run_pf_timeseries(
                         _pp_net=net_post, _dict_profiles=dict_profiles_postmkt,
                         _time_steps=HoursToStudy, _out_filetype=params_dict['ts_output_file_type'],
-                        _out_root=output_ts_root, _all_steps=False, _force_ts=True,
-                        res_bus=['vm_pu', 'p_mw'], res_line=['loading_percent'],
-                        res_load=['p_mw', 'q_mvar'], res_sgen=['p_mw', 'q_mvar'],
-                        res_storage=['p_mw', 'q_mvar'], res_trafo=['loading_percent'],
-                        res_trafo3w=['loading_percent'])
+                        _out_root=output_ts_root, _all_steps=False, _force_ts=True, **post_outputs)
 
                     ac_summary = ac_validation.physical_security_summary(
                         net_post, ts_results_post, v_min, v_max,
@@ -697,16 +751,19 @@ def run(file_cfg_name, output=None):
                                             _in_root=input_root, _out_root=output_root, _fsp_file=fsp_file,
                                             _filename_lfm=ModelOut[0])
 
-    # figures of all cases (consistency audit)
-    viz.bundle_figures(cfg_file=cfg_file, file_cfg_name=file_cfg_name, path_dict=path_dict)
+    if run_market:
+        # figures of all cases (consistency audit)
+        viz.bundle_figures(cfg_file=cfg_file, file_cfg_name=file_cfg_name, path_dict=path_dict)
 
-    # Evaluate KPIs
-    kpi_fcn.evaluate_kpis(_cfg_file=cfg_file, _paths=path_dict, _fsp_file=fsp_file,
-                          _prods=cfg_file['ProductTAG'], _vls=cfg_file['VLTAG'], _fsps=cfg_file['FspTAG'],
-                          _draw_plots=viz.plan(cfg_file)['kpi_results'], _draw_net=False)  # Folder key kpi_results
+        # Evaluate KPIs
+        kpi_fcn.evaluate_kpis(_cfg_file=cfg_file, _paths=path_dict, _fsp_file=fsp_file,
+                              _prods=cfg_file['ProductTAG'], _vls=cfg_file['VLTAG'], _fsps=cfg_file['FspTAG'],
+                              _draw_plots=viz.plan(cfg_file)['kpi_results'], _draw_net=False)  # Folder key kpi_results
 
-    # KPI consistency check and comparison across cases
-    viz.after_kpis(cfg_file=cfg_file, path_dict=path_dict)
+        # KPI consistency check and comparison across cases
+        viz.after_kpis(cfg_file=cfg_file, path_dict=path_dict)
+    else:
+        print('Network-only run: no market, so no KPI, comparison or bundle figures.')
 
     # Print final simulation information
     print("Simulation finished.\nSimulated case information:")    

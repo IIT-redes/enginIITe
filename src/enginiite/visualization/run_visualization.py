@@ -21,6 +21,7 @@ from contextlib import contextmanager
 import enginiite.visualization.plot_network as plot_net
 import enginiite.visualization.market_analytics as mkt_viz
 import enginiite.visualization.load_duration_curves as ldc_viz
+import enginiite.visualization.oltc_figures as oltc_viz
 import enginiite.visualization.network_consistency_audit as consistency_viz
 import enginiite.visualization.consistency_check as kpi_consistency_viz
 from enginiite.visualization import technical_accuracy as tech_viz
@@ -212,6 +213,48 @@ def case_figures(cfg_file, file_cfg_name, path_dict, params_dict, net, ts_result
                 )
         except Exception as exc:
             print(f"[Showcase] Visualization skipped: {exc}")
+
+
+def oltc_figures(cfg_file, params_dict, output_root, oltc_settings, oltc_taps):
+    """OLTC figure of one case (tap position and controlled-bus voltage), switch network_technical_analytics."""
+    viz_plan = plan(cfg_file)
+    if not (viz_plan['figures'] and viz_plan['network_technical_analytics']):
+        return
+    viz_cfg = cfg_file.get('visualization', {}) or {}
+    formats = [ext for ext, flag in (('png', viz_cfg.get('save_png', True)), ('pdf', viz_cfg.get('save_pdf', True)),
+                                     ('svg', viz_cfg.get('save_svg', False))) if flag] or ['png']
+    try:
+        oltc_viz.draw_oltc_figures(
+            os.path.join(output_root, 'visualization', 'network_technical_analytics', 'oltc'), oltc_taps,
+            oltc_settings, as_timesteps=params_dict.get('window_as_timesteps', True), formats=formats)
+    except Exception as exc:
+        print(f"[OLTC figures] Skipped: {exc}")
+
+
+def network_only_figures(cfg_file, params_dict, net, ts_results, output_root, v_min, v_max):
+    """Figures of a network-only run (run_market False): the load duration curves of the pre-market power flow."""
+    viz_cfg = cfg_file.get('visualization', {}) or {}
+    viz_plan = plan(cfg_file)
+    try:
+        with STAGE_TIMER.stage('load duration curves'):
+            ldc_viz.draw_load_duration_curves(
+                net=net,
+                ts_results=ts_results,
+                output_folder=os.path.join(output_root, 'visualization', 'network_technical_analytics',
+                                           'load_duration_curves'),
+                v_min=v_min,
+                v_max=v_max,
+                line_limit=params_dict['line_overload_limit'],
+                trafo_limit=params_dict['trafo_overload_limit'],
+                post_ts_root=None,
+                as_timesteps=params_dict.get('window_as_timesteps', True),
+                save_png=viz_cfg.get('save_png', True),
+                save_pdf=viz_cfg.get('save_pdf', True),
+                save_svg=viz_cfg.get('save_svg', False),
+                settings=viz_cfg.get('load_duration_curves'),
+                draw_figures=viz_plan['figures'])
+    except Exception as exc:
+        print(f"[Load duration curves] Skipped: {exc}")
 
 
 # ------------------------------------------------------------------------------------------------ all cases

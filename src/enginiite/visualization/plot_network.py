@@ -1905,6 +1905,9 @@ def _apply_time_step_to_net(net, ts_res, hour):
         elif str(hour) in bus_vm.index:
             _apply_ext_grid_vm_from_bus_row(net, bus_vm.loc[str(hour)])
 
+    # With an on-load tap changer the tap position of the time step is logged (trafo_tap_pos).
+    _apply_df_to_element("trafo", "tap_pos", _get_df(["trafo_tap_pos"]))
+
     return net
 
 
@@ -2017,6 +2020,17 @@ def _apply_post_market_results_from_folder(net, post_folder, hour):
         matches = np.where(numeric_index == hour)[0]
         if len(matches) > 0:
             _apply_ext_grid_vm_from_bus_row(net, bus_vm.iloc[int(matches[0])])
+
+    # Tap positions of an on-load tap changer at this time step (<folder>/trafo/tap_pos.csv), if logged.
+    tap_path = os.path.join(post_folder, "trafo", "tap_pos.csv")
+    if os.path.exists(tap_path):
+        taps = pd.read_csv(tap_path, index_col=0)
+        matches = np.where(pd.to_numeric(taps.index, errors="coerce") == hour)[0]
+        if len(matches) > 0:
+            row = taps.iloc[int(matches[0])]
+            for idx in net.trafo.index:
+                if str(idx) in row.index and pd.notna(row[str(idx)]):
+                    net.trafo.at[idx, "tap_pos"] = row[str(idx)]
 
     return net
 
